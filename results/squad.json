@@ -1,0 +1,417 @@
+{
+ "documents": 1204,
+ "passages": 1371,
+ "seconds to index": 22.8,
+ "search": {
+  "bm25": {
+   "hit@1": {
+    "value": 0.824,
+    "range": [
+     0.79,
+     0.856
+    ],
+    "n": 500
+   },
+   "hit@5": {
+    "value": 0.936,
+    "range": [
+     0.914,
+     0.956
+    ],
+    "n": 500
+   },
+   "mrr@10": {
+    "value": 0.877,
+    "range": [
+     0.853,
+     0.901
+    ],
+    "n": 500
+   },
+   "seconds": {
+    "p50": 0.002,
+    "p95": 0.003
+   }
+  },
+  "dense": {
+   "hit@1": {
+    "value": 0.686,
+    "range": [
+     0.646,
+     0.726
+    ],
+    "n": 500
+   },
+   "hit@5": {
+    "value": 0.918,
+    "range": [
+     0.892,
+     0.94
+    ],
+    "n": 500
+   },
+   "mrr@10": {
+    "value": 0.784,
+    "range": [
+     0.755,
+     0.812
+    ],
+    "n": 500
+   },
+   "seconds": {
+    "p50": 0.006,
+    "p95": 0.007
+   },
+   "mrr@10 gain over bm25": {
+    "value": -0.093,
+    "range": [
+     -0.124,
+     -0.061
+    ],
+    "n": 500
+   }
+  },
+  "hybrid": {
+   "hit@1": {
+    "value": 0.79,
+    "range": [
+     0.754,
+     0.824
+    ],
+    "n": 500
+   },
+   "hit@5": {
+    "value": 0.968,
+    "range": [
+     0.952,
+     0.982
+    ],
+    "n": 500
+   },
+   "mrr@10": {
+    "value": 0.866,
+    "range": [
+     0.842,
+     0.888
+    ],
+    "n": 500
+   },
+   "seconds": {
+    "p50": 0.009,
+    "p95": 0.011
+   },
+   "mrr@10 gain over bm25": {
+    "value": -0.012,
+    "range": [
+     -0.031,
+     0.008
+    ],
+    "n": 500
+   }
+  },
+  "rerank": {
+   "hit@1": {
+    "value": 0.884,
+    "range": [
+     0.856,
+     0.912
+    ],
+    "n": 500
+   },
+   "hit@5": {
+    "value": 0.988,
+    "range": [
+     0.978,
+     0.996
+    ],
+    "n": 500
+   },
+   "mrr@10": {
+    "value": 0.931,
+    "range": [
+     0.915,
+     0.948
+    ],
+    "n": 500
+   },
+   "seconds": {
+    "p50": 0.848,
+    "p95": 0.929
+   },
+   "mrr@10 gain over bm25": {
+    "value": 0.054,
+    "range": [
+     0.032,
+     0.076
+    ],
+    "n": 500
+   }
+  }
+ },
+ "answers": {
+  "qwen3.5:9b, loop": {
+   "right answers, of answerable questions": {
+    "value": 0.907,
+    "range": [
+     0.853,
+     0.947
+    ],
+    "n": 150
+   },
+   "right answers, when search found the document": {
+    "value": 0.918,
+    "range": [
+     0.871,
+     0.959
+    ],
+    "n": 147
+   },
+   "refused although answerable": {
+    "value": 0.02,
+    "range": [
+     0.0,
+     0.047
+    ],
+    "n": 150
+   },
+   "refused, of questions without an answer": {
+    "value": 0.3,
+    "range": [
+     0.233,
+     0.373
+    ],
+    "n": 150
+   },
+   "answers with a citation": {
+    "value": 1.0,
+    "range": [
+     1.0,
+     1.0
+    ],
+    "n": 147
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.966,
+    "range": [
+     0.939,
+     0.993
+    ],
+    "n": 147
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 252
+   },
+   "seconds to the first word": {
+    "p50": 1.6,
+    "p95": 1.741
+   },
+   "seconds in total": {
+    "p50": 2.079,
+    "p95": 3.387
+   }
+  },
+  "qwen3.5:9b, langgraph": {
+   "right answers, of answerable questions": {
+    "value": 0.907,
+    "range": [
+     0.853,
+     0.947
+    ],
+    "n": 150
+   },
+   "right answers, when search found the document": {
+    "value": 0.918,
+    "range": [
+     0.871,
+     0.959
+    ],
+    "n": 147
+   },
+   "refused although answerable": {
+    "value": 0.02,
+    "range": [
+     0.0,
+     0.047
+    ],
+    "n": 150
+   },
+   "refused, of questions without an answer": {
+    "value": 0.3,
+    "range": [
+     0.233,
+     0.373
+    ],
+    "n": 150
+   },
+   "answers with a citation": {
+    "value": 1.0,
+    "range": [
+     1.0,
+     1.0
+    ],
+    "n": 147
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.966,
+    "range": [
+     0.939,
+     0.993
+    ],
+    "n": 147
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 252
+   },
+   "seconds to the first word": {
+    "p50": 1.575,
+    "p95": 1.716
+   },
+   "seconds in total": {
+    "p50": 2.07,
+    "p95": 3.307
+   }
+  },
+  "llama3.2:3b, loop": {
+   "right answers, of answerable questions": {
+    "value": 0.7,
+    "range": [
+     0.627,
+     0.773
+    ],
+    "n": 150
+   },
+   "right answers, when search found the document": {
+    "value": 0.707,
+    "range": [
+     0.633,
+     0.782
+    ],
+    "n": 147
+   },
+   "refused although answerable": {
+    "value": 0.047,
+    "range": [
+     0.02,
+     0.08
+    ],
+    "n": 150
+   },
+   "refused, of questions without an answer": {
+    "value": 0.227,
+    "range": [
+     0.16,
+     0.3
+    ],
+    "n": 150
+   },
+   "answers with a citation": {
+    "value": 0.678,
+    "range": [
+     0.594,
+     0.755
+    ],
+    "n": 143
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.825,
+    "range": [
+     0.742,
+     0.897
+    ],
+    "n": 97
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 259
+   },
+   "seconds to the first word": {
+    "p50": 1.09,
+    "p95": 1.168
+   },
+   "seconds in total": {
+    "p50": 1.299,
+    "p95": 2.083
+   }
+  },
+  "llama3.2:3b, langgraph": {
+   "right answers, of answerable questions": {
+    "value": 0.7,
+    "range": [
+     0.627,
+     0.773
+    ],
+    "n": 150
+   },
+   "right answers, when search found the document": {
+    "value": 0.707,
+    "range": [
+     0.633,
+     0.782
+    ],
+    "n": 147
+   },
+   "refused although answerable": {
+    "value": 0.047,
+    "range": [
+     0.02,
+     0.08
+    ],
+    "n": 150
+   },
+   "refused, of questions without an answer": {
+    "value": 0.227,
+    "range": [
+     0.16,
+     0.3
+    ],
+    "n": 150
+   },
+   "answers with a citation": {
+    "value": 0.678,
+    "range": [
+     0.594,
+     0.755
+    ],
+    "n": 143
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.825,
+    "range": [
+     0.742,
+     0.897
+    ],
+    "n": 97
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 259
+   },
+   "seconds to the first word": {
+    "p50": 1.103,
+    "p95": 1.191
+   },
+   "seconds in total": {
+    "p50": 1.308,
+    "p95": 2.045
+   }
+  }
+ }
+}

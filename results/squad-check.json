@@ -1,0 +1,271 @@
+{
+ "documents": 1204,
+ "passages": 1371,
+ "seconds to index": 23.6,
+ "answers": {
+  "qwen3.5:9b, loop, without check": {
+   "right answers, of answerable questions": {
+    "value": 0.875,
+    "range": [
+     0.83,
+     0.92
+    ],
+    "n": 200
+   },
+   "right answers, when search found the document": {
+    "value": 0.874,
+    "range": [
+     0.829,
+     0.92
+    ],
+    "n": 199
+   },
+   "refused although answerable": {
+    "value": 0.01,
+    "range": [
+     0.0,
+     0.025
+    ],
+    "n": 200
+   },
+   "refused, of questions without an answer": {
+    "value": 0.345,
+    "range": [
+     0.28,
+     0.415
+    ],
+    "n": 200
+   },
+   "answers with a citation": {
+    "value": 1.0,
+    "range": [
+     1.0,
+     1.0
+    ],
+    "n": 198
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.965,
+    "range": [
+     0.934,
+     0.99
+    ],
+    "n": 198
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 329
+   },
+   "seconds to the first word": {
+    "p50": 1.619,
+    "p95": 1.756
+   },
+   "seconds in total": {
+    "p50": 2.114,
+    "p95": 3.734
+   }
+  },
+  "qwen3.5:9b, loop, with check": {
+   "right answers, of answerable questions": {
+    "value": 0.665,
+    "range": [
+     0.6,
+     0.73
+    ],
+    "n": 200
+   },
+   "right answers, when search found the document": {
+    "value": 0.663,
+    "range": [
+     0.598,
+     0.729
+    ],
+    "n": 199
+   },
+   "refused although answerable": {
+    "value": 0.275,
+    "range": [
+     0.215,
+     0.335
+    ],
+    "n": 200
+   },
+   "refused, of questions without an answer": {
+    "value": 0.915,
+    "range": [
+     0.875,
+     0.955
+    ],
+    "n": 200
+   },
+   "answers with a citation": {
+    "value": 1.0,
+    "range": [
+     1.0,
+     1.0
+    ],
+    "n": 145
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.959,
+    "range": [
+     0.924,
+     0.986
+    ],
+    "n": 145
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 162
+   },
+   "seconds to the first word": {
+    "p50": 1.548,
+    "p95": 2.392
+   },
+   "seconds in total": {
+    "p50": 1.548,
+    "p95": 3.588
+   }
+  },
+  "llama3.2:3b, loop, without check": {
+   "right answers, of answerable questions": {
+    "value": 0.645,
+    "range": [
+     0.575,
+     0.715
+    ],
+    "n": 200
+   },
+   "right answers, when search found the document": {
+    "value": 0.643,
+    "range": [
+     0.578,
+     0.714
+    ],
+    "n": 199
+   },
+   "refused although answerable": {
+    "value": 0.065,
+    "range": [
+     0.035,
+     0.1
+    ],
+    "n": 200
+   },
+   "refused, of questions without an answer": {
+    "value": 0.215,
+    "range": [
+     0.165,
+     0.275
+    ],
+    "n": 200
+   },
+   "answers with a citation": {
+    "value": 0.701,
+    "range": [
+     0.636,
+     0.765
+    ],
+    "n": 187
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.84,
+    "range": [
+     0.779,
+     0.901
+    ],
+    "n": 131
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 344
+   },
+   "seconds to the first word": {
+    "p50": 1.089,
+    "p95": 1.173
+   },
+   "seconds in total": {
+    "p50": 1.28,
+    "p95": 1.868
+   }
+  },
+  "llama3.2:3b, loop, with check": {
+   "right answers, of answerable questions": {
+    "value": 0.47,
+    "range": [
+     0.4,
+     0.54
+    ],
+    "n": 200
+   },
+   "right answers, when search found the document": {
+    "value": 0.467,
+    "range": [
+     0.397,
+     0.538
+    ],
+    "n": 199
+   },
+   "refused although answerable": {
+    "value": 0.33,
+    "range": [
+     0.265,
+     0.395
+    ],
+    "n": 200
+   },
+   "refused, of questions without an answer": {
+    "value": 0.7,
+    "range": [
+     0.63,
+     0.765
+    ],
+    "n": 200
+   },
+   "answers with a citation": {
+    "value": 0.716,
+    "range": [
+     0.642,
+     0.791
+    ],
+    "n": 134
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.833,
+    "range": [
+     0.76,
+     0.906
+    ],
+    "n": 96
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 194
+   },
+   "seconds to the first word": {
+    "p50": 1.259,
+    "p95": 1.468
+   },
+   "seconds in total": {
+    "p50": 1.401,
+    "p95": 1.879
+   }
+  }
+ }
+}

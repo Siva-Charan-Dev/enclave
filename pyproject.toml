@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "enclave-llm"
 version = "0.1.0"
 description = "Private LLM platform: models, search and agents run at the client's site, managed from outside without seeing any content"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
