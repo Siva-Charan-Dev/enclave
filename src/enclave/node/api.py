@@ -1,0 +1,377 @@
+"""The API of a site. Programs written for OpenAI work with it: only the address and the key change.
+
+`model` picks what answers: a model name goes straight to that model, "agent" answers from the workspace's documents.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Annotated, Literal
+
+import sqlalchemy as sa
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
+from pydantic import BaseModel, Field
+
+from ..agents import ENGINES, Delta, Finish, Run, ToolUse
+from ..contract import SiteConfig
+from ..llm import ModelError, ModelServer, Turn
+from ..search import Search
+from .store import Outcome, Store
+
+log = logging.getLogger("enclave.api")
+OPTIONS = (
+    "temperature",
+    "top_p",
+    "max_tokens",
+    "max_completion_tokens",
+    "stop",
+    "seed",
+    "tool_choice",
+    "response_format",
+    "reasoning_effort",
+)
+
+
+class Function(BaseModel):
+    name: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    description: str = ""
+    parameters: dict = {"type": "object", "properties": {}}
+
+
+class Tool(BaseModel):
+    type: Literal["function"]
+    function: Function
+
+
+class Message(BaseModel):
+    role: Literal["system", "developer", "user", "assistant", "tool"]
+    content: str | list[dict] | None = None
+    tool_calls: list[dict] | None = None
+    tool_call_id: str | None = None
+
+
+class StreamOptions(BaseModel):
+    include_usage: bool = False
+
+
+class ChatRequest(BaseModel):
+    model: str
+    messages: list[Message] = Field(min_length=1, max_length=1000)
+    stream: bool = False
+    stream_options: StreamOptions | None = None
+    tools: list[Tool] = Field([], max_length=64)
+    n: Literal[1] = 1
+    temperature: float | None = Field(None, ge=0, le=2)
+    top_p: float | None = Field(None, gt=0, le=1)
+    max_tokens: int | None = Field(None, ge=1)
+    max_completion_tokens: int | None = Field(None, ge=1)
+    stop: str | list[str] | None = None
+    seed: int | None = None
+    tool_choice: str | dict | None = None
+    response_format: dict | None = None
+    reasoning_effort: Literal["none", "low", "medium", "high"] | None = None
+
+
+class Document(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    text: str = Field(min_length=1, max_length=5_000_000)
+
+
+class Problem(Exception):
+    def __init__(self, status: int, code: str, message: str, headers: dict | None = None):
+        self.status, self.code, self.message, self.headers = status, code, message, headers
+
+
+def _error(status: int, code: str, message: str, headers=None) -> JSONResponse:
+    kind = "server_error" if status >= 500 else "rate_limit_error" if status == 429 else "invalid_request_error"
+    return JSONResponse({"error": {"message": message, "type": kind, "code": code, "param": None}}, status, headers)
+
+
+MODEL_ERRORS = {
+    "model_unreachable": (503, "The model server cannot be reached."),
+    "model_timeout": (504, "The model took too long."),
+    "model_rejected": (400, "The model server refused the request."),
+    "model_failed": (502, "The model server failed."),
+    "search_failed": (503, "The document search failed."),
+}
+
+
+def create_app(store: Store, search: Search, server: ModelServer, fallback: SiteConfig) -> FastAPI:
+    """`fallback` is used until the control plane has sent settings, so a site also works on its own."""
+
+    @asynccontextmanager
+    async def life(_):
+        yield
+        await server.close()
+
+    app = FastAPI(title="Enclave site", lifespan=life)
+    registry = CollectorRegistry()
+    done = Counter("enclave_requests_total", "Finished requests", ["model", "kind", "result"], registry=registry)
+    tokens = Counter("enclave_tokens_total", "Tokens", ["model", "direction"], registry=registry)
+    seconds = Histogram(
+        "enclave_request_seconds",
+        "Time until the answer is complete",
+        ["model", "kind"],
+        buckets=(1, 2, 5, 10, 30, 60, 120),
+        registry=registry,
+    )
+    first = Histogram(
+        "enclave_first_token_seconds",
+        "Time until the first word",
+        ["model", "kind"],
+        buckets=(0.2, 0.5, 1, 2, 5, 10, 30),
+        registry=registry,
+    )
+    engines = {name: make() for name, make in ENGINES.items()}
+    cache, busy = {"at": -1e9, "config": fallback}, {"n": 0}
+
+    async def config() -> SiteConfig:
+        if time.monotonic() - cache["at"] > 5:
+            cache["config"], cache["at"] = await asyncio.to_thread(store.config) or fallback, time.monotonic()
+        return cache["config"]
+
+    async def workspace(request: Request) -> str:
+        scheme, _, key = request.headers.get("authorization", "").partition(" ")
+        found = await asyncio.to_thread(store.workspace_of, key.strip()) if scheme.lower() == "bearer" and key else None
+        if not found:
+            raise Problem(401, "invalid_api_key", "The API key is missing or not valid.", {"WWW-Authenticate": "Bearer"})
+        return found
+
+    Workspace = Annotated[str, Depends(workspace)]
+
+    @app.exception_handler(Problem)
+    async def _problem(_, e: Problem):
+        return _error(e.status, e.code, e.message, e.headers)
+
+    @app.exception_handler(ModelError)
+    async def _model_error(_, e: ModelError):
+        return _error(MODEL_ERRORS[e.code][0], e.code, MODEL_ERRORS[e.code][1])
+
+    @app.exception_handler(HTTPException)
+    async def _http(_, e: HTTPException):
+        return _error(e.status_code, "not_found" if e.status_code == 404 else "error", str(e.detail))
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_, e: RequestValidationError):
+        x = e.errors()[0]
+        return _error(400, "invalid_request", f"{'.'.join(str(p) for p in x['loc'][1:])}: {x['msg']}")
+
+    @app.exception_handler(sa.exc.OperationalError)
+    async def _database(_, __):
+        return _error(503, "database_unreachable", "The database cannot be reached.")
+
+    @app.get("/v1/models")
+    async def models(_: Workspace):
+        c = await config()
+        return {"object": "list", "data": [{"id": m, "object": "model", "created": 0, "owned_by": "enclave"} for m in ["agent", *c.models]]}
+
+    @app.post("/v1/chat/completions")
+    async def chat(body: ChatRequest, who: Workspace):
+        c = await config()
+        agent = body.model == "agent" or body.model.startswith("agent/")
+        model = (body.model.partition("/")[2] or c.default_model) if agent else body.model
+        if model not in c.models:
+            raise Problem(404, "model_not_found", "This model is not available at this site.")
+        if await asyncio.to_thread(store.spent_today, who) >= c.daily_tokens:
+            raise Problem(429, "insufficient_quota", "This workspace has used its tokens for today.")
+        if busy["n"] >= c.max_parallel:
+            raise Problem(429, "rate_limit_exceeded", "Too many requests at once. Try again shortly.", {"Retry-After": "2"})
+        options = {k: v for k in OPTIONS if (v := getattr(body, k)) is not None}
+        messages = [m.model_dump(exclude_none=True) for m in body.messages]
+        tools = [t.model_dump() for t in body.tools]
+        if agent:
+
+            def find(query: str):
+                try:
+                    return search.find(who, query, c.passages, c.search)
+                except Exception as e:
+                    log.error("search failed: %s", type(e).__name__)
+                    raise ModelError("search_failed") from e
+
+            run = Run(server, model, [_plain(m) for m in messages], find, c.max_steps, c.search_first, tools, options)
+            events = engines[c.engine].run(run)
+        else:
+            events = _direct(server, model, messages, tools, options)
+        outcome = Outcome(model, "agent" if agent else "chat")
+        busy["n"] += 1
+        events = _counted(events, who, outcome)
+        head = {"id": f"chatcmpl-{uuid.uuid4().hex}", "created": int(time.time()), "model": body.model}
+        # The answer starts only once the model has said something, so a dead model server still gives a proper status code.
+        opening = []
+        async for e in events:
+            opening.append(e)
+            if not isinstance(e, ToolUse):
+                break
+        if body.stream:
+            want = bool(body.stream_options and body.stream_options.include_usage)
+            return StreamingResponse(
+                _stream(opening, events, head, want),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        async for e in events:
+            opening.append(e)
+        end = opening[-1]
+        message = {"role": "assistant", "content": end.text or None}
+        if end.tool_calls:
+            message["tool_calls"] = end.tool_calls
+        out = {
+            **head,
+            "object": "chat.completion",
+            "choices": [{"index": 0, "message": message, "finish_reason": end.reason, "logprobs": None}],
+            "usage": _usage(end),
+        }
+        return out | ({"enclave": _extra(end)} if agent else {})
+
+    async def _counted(events, who: str, o: Outcome):
+        """Passes events on and counts the request once, however it ends: done, failed, or the caller hung up."""
+        began, waiting = time.monotonic(), True
+        o.failure = "cancelled"
+        try:
+            async for e in events:
+                if isinstance(e, Delta) and waiting:
+                    first.labels(o.model, o.kind).observe(time.monotonic() - began)
+                    waiting = False
+                if isinstance(e, Finish):
+                    o.failure, o.refused, o.invented_citations = None, e.refused, len(e.invented)
+                    o.prompt_tokens, o.completion_tokens = e.usage.prompt, e.usage.completion
+                yield e
+        except ModelError as e:
+            o.failure = e.code
+            raise
+        except (asyncio.CancelledError, GeneratorExit):
+            raise
+        except Exception as e:
+            o.failure = "internal"
+            log.error("request failed: %s", type(e).__name__)  # the message could hold text of the client
+            raise ModelError("model_failed") from e
+        finally:
+            busy["n"] -= 1
+            done.labels(o.model, o.kind, o.failure or "ok").inc()
+            seconds.labels(o.model, o.kind).observe(time.monotonic() - began)
+            tokens.labels(o.model, "in").inc(o.prompt_tokens)
+            tokens.labels(o.model, "out").inc(o.completion_tokens)
+            await asyncio.shield(asyncio.to_thread(store.count, who, o))
+
+    @app.get("/v1/documents")
+    async def list_documents(who: Workspace):
+        return {"object": "list", "data": await asyncio.to_thread(store.documents, who)}
+
+    @app.put("/v1/documents/{id}")
+    async def put_document(id: str, body: Document, who: Workspace):
+        if not 1 <= len(id) <= 100:
+            raise Problem(400, "invalid_request", "The id has to have 1 to 100 characters.")
+        sha = hashlib.sha256(f"{body.title}\0{body.text}".encode()).hexdigest()
+
+        def save():
+            old = store.document(who, id)
+            if old and old["sha256"] == sha:
+                return old | {"changed": False}
+            n = search.add(who, id, body.title, body.text)
+            store.save_document(who, id, body.title, sha, n)
+            return store.document(who, id) | {"changed": True}
+
+        return await asyncio.to_thread(save)
+
+    @app.delete("/v1/documents/{id}", status_code=204)
+    async def delete_document(id: str, who: Workspace):
+        await asyncio.to_thread(search.remove, who, id)
+        if not await asyncio.to_thread(store.forget_document, who, id):
+            raise Problem(404, "not_found", "There is no such document.")
+        return Response(status_code=204)
+
+    @app.get("/healthz")
+    async def alive():
+        return {"ok": True}
+
+    @app.get("/readyz")
+    async def ready():
+        await config()
+        try:
+            await asyncio.to_thread(store.get, "config")
+            await server.models()
+        except (ModelError, sa.exc.SQLAlchemyError):
+            raise Problem(503, "not_ready", "The database or the model server cannot be reached.") from None
+        return {"ok": True}
+
+    @app.get("/metrics")
+    async def metrics():
+        return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+
+    return app
+
+
+async def _direct(server: ModelServer, model, messages, tools, options):
+    async for part in server.chat(model, messages, tools or None, **options):
+        if isinstance(part, Turn):
+            reason = "tool_calls" if part.tool_calls else part.finish
+            yield Finish(reason, part.text, part.usage, part.tool_calls, steps=1)
+        else:
+            yield part
+
+
+def _plain(m: dict) -> dict:
+    """Some clients send text as a list of parts. The agent only reads text."""
+    if isinstance(m.get("content"), list):
+        return m | {"content": "\n".join(p.get("text", "") for p in m["content"] if p.get("type") == "text")}
+    return m
+
+
+def _usage(end: Finish) -> dict:
+    return {
+        "prompt_tokens": end.usage.prompt,
+        "completion_tokens": end.usage.completion,
+        "total_tokens": end.usage.prompt + end.usage.completion,
+    }
+
+
+def _extra(end: Finish) -> dict:
+    """An addition to the OpenAI format, which its clients ignore."""
+    cited = [
+        {"number": n, "document": end.sources[n - 1].document_id, "title": end.sources[n - 1].title, "text": end.sources[n - 1].text}
+        for n in end.cited
+    ]
+    return {"citations": cited, "invented_citations": end.invented, "refused": end.refused, "steps": end.steps}
+
+
+async def _stream(opening, events, head: dict, want_usage: bool):
+    def chunk(delta: dict, reason=None, **more) -> str:
+        return (
+            "data: "
+            + json.dumps(
+                {**head, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": reason}], **more},
+                ensure_ascii=False,
+            )
+            + "\n\n"
+        )
+
+    async def everything():
+        for e in opening:
+            yield e
+        async for e in events:
+            yield e
+
+    yield chunk({"role": "assistant", "content": ""})
+    try:
+        async for e in everything():
+            if isinstance(e, Delta):
+                yield chunk({"content": e.text})
+            elif isinstance(e, ToolUse):
+                yield chunk({}, enclave={"tool": e.name, "query": e.query, "results": e.results})
+            else:
+                if e.tool_calls:
+                    yield chunk({"tool_calls": [{"index": i, **c} for i, c in enumerate(e.tool_calls)]})
+                yield chunk({}, e.reason, **({"enclave": _extra(e)} if e.sources else {}))
+                if want_usage:
+                    yield "data: " + json.dumps({**head, "object": "chat.completion.chunk", "choices": [], "usage": _usage(e)}) + "\n\n"
+    except ModelError as e:  # the status 200 is out already, so the error goes into the stream
+        yield "data: " + json.dumps({"error": {"message": MODEL_ERRORS[e.code][1], "type": "server_error", "code": e.code}}) + "\n\n"
+        return
+    yield "data: [DONE]\n\n"
