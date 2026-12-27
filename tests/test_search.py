@@ -1,3 +1,6 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from qdrant_client import QdrantClient
 
@@ -35,6 +38,22 @@ def test_replacing_and_removing(search):
     assert any("30 days" in t for t in texts) and not any("28 days" in t for t in texts)
     search.remove("hr", "leave")
     assert all(p.document_id != "leave" for p in search.find("hr", "annual leave days", k=50))
+
+
+def test_searches_do_not_wait_for_each_other_on_a_real_server():
+    """Two searches meet inside the client. If one had to wait for the other, the barrier would break."""
+    both = threading.Barrier(2, timeout=5)
+
+    class Server:
+        _client = object()
+
+        def collection_exists(self, name):
+            both.wait()
+            return False
+
+    s = Search(Server(), Lazy(HashEmbedder))
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(lambda q: s.find("hr", q), "ab")) == [[], []]
 
 
 def test_reranker_has_the_last_word():

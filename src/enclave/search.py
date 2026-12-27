@@ -4,6 +4,7 @@ Each workspace has its own Qdrant collection. A forgotten filter can therefore n
 and word rarity is counted per workspace, so it does not leak across either.
 """
 
+import contextlib
 import re
 import threading
 import uuid
@@ -60,7 +61,9 @@ def fuse(*rankings: list[str]) -> list[tuple[str, float]]:
 class Search:
     def __init__(self, client: QdrantClient, embedder, reranker=None):
         """`embedder` and `reranker` are functions that return the model, so it is loaded only when needed."""
-        self._db, self._embedder, self._reranker, self._lock = client, embedder, reranker, threading.RLock()
+        self._db, self._embedder, self._reranker, self._writing = client, embedder, reranker, threading.RLock()
+        # Qdrant's local mode, for laptops and tests, cannot handle several threads. A real server can, and must not be slowed down.
+        self._reading = self._writing if hasattr(client._client, "collections") else contextlib.nullcontext()
 
     @staticmethod
     def _name(workspace: str) -> str:
@@ -70,7 +73,7 @@ class Search:
 
     def _ensure(self, workspace: str) -> str:
         name, e = self._name(workspace), self._embedder()
-        with self._lock:
+        with self._writing:
             if not self._db.collection_exists(name):
                 self._db.create_collection(
                     name,
@@ -92,7 +95,7 @@ class Search:
             )
             for i, (c, f, v) in enumerate(zip(chunks, full, vectors, strict=True))
         ]
-        with self._lock:
+        with self._writing:
             old = self._ids(name, document_id)
             for i in range(0, len(points), 128):
                 self._db.upsert(name, points[i : i + 128], wait=True)
@@ -110,13 +113,14 @@ class Search:
 
     def remove(self, workspace: str, document_id: str) -> None:
         name = self._name(workspace)
-        with self._lock:
+        with self._writing:
             if self._db.collection_exists(name):
                 self._db.delete(name, models.FilterSelector(filter=_only(document_id)), wait=True)
 
     def find(self, workspace: str, query: str, k: int = 5, mode: str = "rerank", candidates: int = 30) -> list[Passage]:
         name, found = self._name(workspace), {}
-        with self._lock:
+        meaning = self._embedder().query(query) if mode != "bm25" else None
+        with self._reading:
             if not self._db.collection_exists(name):
                 return []
 
@@ -127,7 +131,7 @@ class Search:
 
             words = models.SparseVector(indices=(ids := [term_id(t) for t in terms(query)]), values=[1.0] * len(ids))
             by_words = ask(words, "words") if mode != "dense" and ids else []
-            by_meaning = ask(self._embedder().query(query), "dense") if mode != "bm25" else []
+            by_meaning = ask(meaning, "dense") if meaning else []
         ranked = fuse(by_words, by_meaning)
         if mode == "rerank" and self._reranker and ranked:
             ranked = ranked[:candidates]
