@@ -6,12 +6,14 @@ questions.jsonl: {"id", "question", "relevant": [document ids], "answers": [acce
 """
 
 import asyncio
+import itertools
 import json
 import random
 import re
 import string
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from .agents import ENGINES, Delta, Run
@@ -99,7 +101,7 @@ async def answers(
     passages: int,
     options: dict,
     log: Callable = print,
-    search_first=True,
+    check: bool = True,
 ) -> tuple[dict, list[dict]]:
     """One question at a time, so the times are those of a single user."""
     eng, rows = ENGINES[engine](), []
@@ -112,7 +114,7 @@ async def answers(
             model,
             [{"role": "user", "content": q["question"]}],
             lambda x: search.find(WORKSPACE, x, passages, mode),
-            search_first=search_first,
+            check=check,
             options=options,
         )
         async for end in eng.run(run):
@@ -122,9 +124,7 @@ async def answers(
         rows.append(
             {
                 "id": q["id"],
-                "question": q["question"],
                 "answerable": bool(q["answers"]),
-                "accepted": q["answers"],
                 "answer": end.text,
                 "refused": end.refused,
                 "right": bool(q["answers"]) and not end.refused and contains(end.text, q["answers"]),
@@ -158,9 +158,9 @@ def summary(rows: list[dict]) -> dict:
     }
 
 
-def sample(questions: list[dict], n: int, seed: int = 7) -> list[dict]:
-    """Half answerable, half not, in mixed order."""
-    rng = random.Random(seed)
+def sample(questions: list[dict], n: int, seed: int = 7, leave_out: frozenset = frozenset()) -> list[dict]:
+    """Half answerable, half not, in mixed order. Questions that were used to choose something have to be left out."""
+    rng, questions = random.Random(seed), [q for q in questions if q["id"] not in leave_out]
     yes, no = [q for q in questions if q["answers"]], [q for q in questions if not q["answers"]]
     half = min(n // 2, len(no))
     picked = rng.sample(yes, min(n - half, len(yes))) + rng.sample(no, half)
@@ -180,6 +180,9 @@ def run(
     passages: int,
     options: dict,
     out: Path,
+    checks: tuple[bool, ...] = (True,),
+    seed: int = 7,
+    leave_out: frozenset = frozenset(),
 ) -> dict:
     corpus, questions = load(folder)
     began = time.perf_counter()
@@ -187,29 +190,20 @@ def run(
     result = {"documents": len(corpus), "passages": n, "seconds to index": round(time.perf_counter() - began, 1)}
     print(result, flush=True)
     asked = [q for q in questions if q["relevant"] and (q["answers"] or not any(x["answers"] for x in questions))]
-    result["search"] = retrieval(search, random.Random(7).sample(asked, min(retrieval_n, len(asked))), modes)
-    print(json.dumps(result["search"], indent=1), flush=True)
+    if retrieval_n:
+        result["search"] = retrieval(search, random.Random(7).sample(asked, min(retrieval_n, len(asked))), modes)
+        print(json.dumps(result["search"], indent=1), flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     async def all_answers():
-        for model in models:
-            for engine in engines:
-                s, rows = await answers(
-                    server,
-                    search,
-                    sample(questions, answers_n),
-                    model,
-                    engine,
-                    modes[-1],
-                    passages,
-                    options,
-                    lambda x: print(x, flush=True),
-                )
-                result.setdefault("answers", {})[f"{model}, {engine}"] = s
-                out.with_name(f"{out.stem}-{re.sub(r'[^a-z0-9.]+', '-', model.lower())}-{engine}.jsonl").write_text(
-                    "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf8"
-                )
-                print(json.dumps(s, indent=1), flush=True)
+        asked = sample(questions, answers_n, seed, leave_out)
+        for model, engine, check in itertools.product(models, engines, checks):
+            name = f"{model}, {engine}, {'with' if check else 'without'} check"
+            s, rows = await answers(server, search, asked, model, engine, modes[-1], passages, options, partial(print, flush=True), check)
+            result.setdefault("answers", {})[name] = s
+            file = out.with_name(f"{out.stem}-{re.sub(r'[^a-z0-9.]+', '-', name.lower())}.jsonl")
+            file.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf8")
+            print(name, json.dumps(s, indent=1), flush=True)
 
     if models and server:
         asyncio.run(all_answers())

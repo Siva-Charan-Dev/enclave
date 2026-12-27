@@ -83,6 +83,13 @@ def test_agent_answers_from_documents_with_citations(site, engine):
     assert s.model.requests[-1]["model"] == "large" and chunks[-1].enclave["citations"][0]["title"] == "Leave"
 
 
+def test_agent_check_follows_the_settings(site):
+    s = site("NO", "28 days [1]", check=True)
+    s.put()
+    r = s.openai().chat.completions.create(model="agent", messages=ASK)
+    assert r.enclave["refused"] and r.choices[0].message.content == REFUSAL
+
+
 def test_one_workspace_cannot_reach_another(site):
     s = site(REFUSAL)
     s.put(id="secret", text="The merger is called Falcon.")

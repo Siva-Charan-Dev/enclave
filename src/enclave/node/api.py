@@ -195,7 +195,7 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
                     log.error("search failed: %s", type(e).__name__)
                     raise ModelError("search_failed") from e
 
-            run = Run(server, model, [_plain(m) for m in messages], find, c.max_steps, c.search_first, tools, options)
+            run = Run(server, model, [_plain(m) for m in messages], find, c.max_steps, c.search_first, c.check, tools, options)
             events = engines[c.engine].run(run)
         else:
             events = _direct(server, model, messages, tools, options)

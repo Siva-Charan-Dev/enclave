@@ -118,7 +118,23 @@ def evaluate(a):
 
     options = {"temperature": 0, "seed": 7, "max_tokens": 1500} | ({"reasoning_effort": a.reasoning} if a.reasoning else {})
     os.environ.setdefault("ENCLAVE_QDRANT", ":memory:")
-    ev.run(make_search(), make_server(), a.folder, a.modes, a.retrieval, a.answers, a.models, a.engines, a.passages, options, a.out)
+    seen = frozenset(json.loads(x)["id"] for f in a.leave_out for x in f.read_text(encoding="utf8").splitlines())
+    ev.run(
+        make_search(),
+        make_server(),
+        a.folder,
+        a.modes,
+        a.retrieval,
+        a.answers,
+        a.models,
+        a.engines,
+        a.passages,
+        options,
+        a.out,
+        tuple(x == "on" for x in a.check),
+        a.seed,
+        seen,
+    )
 
 
 def main(argv=None):
@@ -159,6 +175,9 @@ def main(argv=None):
     c.add_argument("--engines", nargs="*", default=["loop"])
     c.add_argument("--passages", type=int, default=5)
     c.add_argument("--reasoning", default="")
+    c.add_argument("--check", nargs="+", choices=["on", "off"], default=["on"], help="ask first whether the passages hold the answer")
+    c.add_argument("--seed", type=int, default=7, help="which questions are drawn")
+    c.add_argument("--leave-out", nargs="*", type=Path, default=[], help="JSONL files whose questions must not be drawn")
     a = p.parse_args(argv)
     a.run(a)
 

@@ -8,7 +8,7 @@ from enclave.contract import SiteConfig
 
 @pytest.fixture
 def config():
-    return SiteConfig(models=["small", "large"], default_model="small", search="hybrid")
+    return SiteConfig(models=["small", "large"], default_model="small", search="hybrid", check=False)
 
 
 @pytest.fixture

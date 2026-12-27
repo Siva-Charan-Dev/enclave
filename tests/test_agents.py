@@ -15,7 +15,7 @@ DOCS = {
 }
 
 
-def play(engine, model, question="leave", **kw):
+def play(engine, model, question="leave", check=False, **kw):
     searched = []
 
     def find(q):
@@ -23,7 +23,7 @@ def play(engine, model, question="leave", **kw):
         return DOCS.get(q, [])
 
     async def go():
-        run = Run(model.server(), "small", [{"role": "user", "content": question}], find, **kw)
+        run = Run(model.server(), "small", [{"role": "user", "content": question}], find, check=check, **kw)
         return [e async for e in ENGINES[engine]().run(run)]
 
     events = asyncio.run(go())
@@ -80,6 +80,22 @@ def test_the_callers_tools_go_back_to_the_caller(engine):
     model = FakeModel([call(id="1", query="sick"), call("send_mail", id="2", to="x")])
     _, end, searched = play(engine, model, search_first=False, client_tools=[tool])
     assert end.reason == "tool_calls" and [c["function"]["name"] for c in end.tool_calls] == ["send_mail"] and searched == []
+
+
+def test_check_refuses_before_answering(engine):
+    model = FakeModel("NO", "You get 28 days [1].")
+    events, end, _ = play(engine, model, check=True)
+    assert end.refused and end.text == REFUSAL and len(model.requests) == 1 and end.usage.prompt == 10
+    assert "".join(e.text for e in events if isinstance(e, Delta)) == REFUSAL
+    assert "tools" not in model.requests[0] and "You get 28 days." in model.requests[0]["messages"][1]["content"]
+
+
+@pytest.mark.parametrize("verdict", ["YES", "Hm, not sure"])
+def test_check_lets_the_answer_through(engine, verdict):
+    model = FakeModel(verdict, "You get 28 days [1].")
+    events, end, _ = play(engine, model, check=True)
+    assert end.text == "You get 28 days [1]." and end.cited == [1] and end.usage.prompt == 20
+    assert verdict not in "".join(e.text for e in events if isinstance(e, Delta))  # the verdict itself is not shown
 
 
 def test_refusal(engine):
