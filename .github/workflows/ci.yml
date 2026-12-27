@@ -1,0 +1,62 @@
+name: ci
+on: {push: {branches: [main]}, pull_request: {}, workflow_dispatch: {}}
+permissions: {contents: read}
+concurrency: {group: "ci-${{ github.ref }}", cancel-in-progress: true}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: {database: [sqlite, postgres]}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: {POSTGRES_PASSWORD: test}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: pyproject.toml}
+      - run: pip install -q -e ".[dev]"
+      - run: ruff check .
+      - run: pytest -q
+        env:
+          TEST_POSTGRES: ${{ matrix.database == 'postgres' && 'postgresql://postgres:test@localhost:5432/postgres' || '' }}
+      - name: Real processes, real search models, stand-in for the language model
+        if: matrix.database == 'sqlite'
+        run: python scripts/demo.py fake
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -q -t enclave:dev .
+      - uses: helm/kind-action@v1
+        with: {cluster_name: ci}
+      - name: Install the site with PostgreSQL, Qdrant and a stand-in model server
+        run: |
+          kind load docker-image enclave:dev --name ci
+          kubectl create configmap fake --from-file=scripts/fake_model.py
+          kubectl apply -f .github/kind.yaml
+          kubectl create secret generic enclave --from-literal=DATABASE_URL=postgresql://postgres:test@postgres:5432/postgres
+          kubectl wait --for=condition=available deployment/postgres deployment/qdrant deployment/vllm --timeout=180s
+          helm lint charts/enclave-site
+          helm install site charts/enclave-site --set models=fake --set uplink.enabled=true --wait --timeout 5m
+      - name: Ask a question through the API
+        run: |
+          KEY=$(kubectl exec deploy/site-api -- enclave key create hr)
+          kubectl port-forward service/site-api 8000:80 & sleep 4
+          curl -sSf -X PUT localhost:8000/v1/documents/leave -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"title":"Leave","text":"You get 28 days of leave."}'
+          curl -sSf localhost:8000/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"model":"agent","messages":[{"role":"user","content":"How many days of leave?"}]}' | tee answer.json
+          grep -q '28 days' answer.json && grep -q '"document":"leave"' answer.json
+      - name: Only the uplink can reach the internet
+        run: |
+          try='import socket,sys; socket.create_connection(("1.1.1.1", 443), 5)'
+          kubectl exec deploy/site-uplink -- python -c "$try"
+          if kubectl exec deploy/site-api -- python -c "$try" 2>err.txt; then echo "the API can reach the internet"; exit 1; fi
+          grep -qE "TimeoutError|timed out|unreachable|refused" err.txt || { cat err.txt; exit 1; }
+      - if: failure()
+        run: kubectl get pods; kubectl describe pods | tail -n 80; kubectl logs deploy/site-api --tail 50
