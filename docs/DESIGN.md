@@ -52,7 +52,7 @@ The same tests run against both. For today's agent the loop is enough, so it is 
 - **Search comes first.** The site searches with the user's question before the model speaks, as small models often answer without searching. The model can search again.
 - **The last step has no tools**, so a model that keeps searching has to answer.
 - **A check before the answer.** Asked for an answer, a model tends to answer a neighbouring question instead of saying that there is none. Asked only "do the passages hold the answer, YES or NO?", the same model
-  notices most of these cases. The price: some good questions are refused too, and the model cannot search a second time after a NO. A site can switch it off.
+  notices most of these cases. The price: some good questions are refused too, and the model cannot search a second time after a NO. So it is off by default, for sites where a wrong answer is worse than none.
   It is skipped when the caller brings own tools. [How it was chosen](../results/README.md#how-the-check-was-chosen).
 - **Citations are checked.** The model cites passages by number. Numbers that do not exist are reported as invented. This proves that the passage exists, not that it supports the sentence.
 - **Refusing is part of the job.** There is one fixed sentence for "not in the documents", so refusals can be counted.

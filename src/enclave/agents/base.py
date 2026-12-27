@@ -70,7 +70,7 @@ class Run:
     find: Callable[[str], list[Passage]]  # already bound to one workspace: an engine cannot reach another
     max_steps: int = 4
     search_first: bool = True  # search before the model speaks; small models often forget to
-    check: bool = True  # ask the model first whether the passages hold the answer, and refuse if not
+    check: bool = False  # ask the model first whether the passages hold the answer, and refuse if not
     client_tools: list[dict] = field(default_factory=list)
     options: dict = field(default_factory=dict)
     sources: list[Passage] = field(default_factory=list)

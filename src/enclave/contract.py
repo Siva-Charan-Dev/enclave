@@ -32,7 +32,7 @@ class SiteConfig(Strict):
     engine: Literal["loop", "langgraph"] = "loop"
     search: Literal["bm25", "dense", "hybrid", "rerank"] = "rerank"
     search_first: bool = True
-    check: bool = True  # refuse early when the passages do not hold the answer
+    check: bool = False  # refuse early when the passages do not hold the answer
     passages: int = Field(5, ge=1, le=20)
     max_steps: int = Field(4, ge=1, le=10)
     max_parallel: int = Field(8, ge=1, le=1000)

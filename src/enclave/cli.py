@@ -175,7 +175,7 @@ def main(argv=None):
     c.add_argument("--engines", nargs="*", default=["loop"])
     c.add_argument("--passages", type=int, default=5)
     c.add_argument("--reasoning", default="")
-    c.add_argument("--check", nargs="+", choices=["on", "off"], default=["on"], help="ask first whether the passages hold the answer")
+    c.add_argument("--check", nargs="+", choices=["on", "off"], default=["off"], help="ask first whether the passages hold the answer")
     c.add_argument("--seed", type=int, default=7, help="which questions are drawn")
     c.add_argument("--leave-out", nargs="*", type=Path, default=[], help="JSONL files whose questions must not be drawn")
     a = p.parse_args(argv)

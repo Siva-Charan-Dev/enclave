@@ -77,8 +77,8 @@ Neither words nor meaning wins everywhere, but the mix is among the best on both
 | Answers that cite a passage / the right document | 100% / 97% | 100% / 96% |
 | Time to the first word, median | 1.6 s | 1.5 s |
 
-The check asks the model first whether the passages hold the answer at all. It is a trade: many fewer wrong answers, but also fewer right ones. It is on by default, because here a wrong answer
-costs more than "I can't find this". Counting only right and wrong, it pays off when more than about a quarter of the questions have no answer in the documents.
+The check asks the model first whether the passages hold the answer at all. It is a trade: many fewer wrong answers, but also fewer right ones. Counting only right and wrong, it pays off when more than about a quarter
+of the questions have no answer in the documents, or when a wrong answer is worse than none. So it is a setting per site, and off by default. Small models are too strict with it: `llama3.2:3b` refuses even easy questions.
 On the questions used to choose it, it looked better (16% refused by mistake) than on these fresh ones.
 
 The smaller `llama3.2:3b` is weaker: 65% answered correctly without the check, and only 70% of its answers cite anything. Both engines gave the same results. [All numbers, and what to keep in mind](results/README.md).

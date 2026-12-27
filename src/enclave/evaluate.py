@@ -101,7 +101,7 @@ async def answers(
     passages: int,
     options: dict,
     log: Callable = print,
-    check: bool = True,
+    check: bool = False,
 ) -> tuple[dict, list[dict]]:
     """One question at a time, so the times are those of a single user."""
     eng, rows = ENGINES[engine](), []
@@ -180,7 +180,7 @@ def run(
     passages: int,
     options: dict,
     out: Path,
-    checks: tuple[bool, ...] = (True,),
+    checks: tuple[bool, ...] = (False,),
     seed: int = 7,
     leave_out: frozenset = frozenset(),
 ) -> dict:
