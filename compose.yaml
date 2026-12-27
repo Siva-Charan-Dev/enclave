@@ -1,0 +1,48 @@
+# One client site on one machine. The model server runs outside: by default Ollama on the host.
+# With an NVIDIA card, start vLLM or SGLang as below and set ENCLAVE_MODEL_URL to it:
+#   docker compose --profile vllm up        ENCLAVE_MODEL_URL=http://vllm:8000/v1    ENCLAVE_MODELS=Qwen/Qwen2.5-7B-Instruct
+#   docker compose --profile sglang up      ENCLAVE_MODEL_URL=http://sglang:30000/v1 ENCLAVE_MODELS=Qwen/Qwen2.5-7B-Instruct
+x-site: &site
+  build: .
+  image: enclave:dev
+  restart: unless-stopped
+  environment:
+    ENCLAVE_DATABASE_URL: postgresql://enclave:${POSTGRES_PASSWORD:?set it in .env}@postgres:5432/enclave
+    ENCLAVE_QDRANT: http://qdrant:6333
+    ENCLAVE_MODEL_URL: ${ENCLAVE_MODEL_URL:-http://host.docker.internal:11434/v1}
+    ENCLAVE_MODELS: ${ENCLAVE_MODELS:-llama3.2:3b}
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  depends_on:
+    postgres: {condition: service_healthy}
+    qdrant: {condition: service_started}
+
+services:
+  api:
+    <<: *site
+    ports: ["127.0.0.1:8000:8000"]
+  uplink:                                   # does nothing useful until `enclave enroll` has run
+    <<: *site
+    profiles: [managed]
+    command: [uplink]
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: {POSTGRES_USER: enclave, POSTGRES_DB: enclave, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"}
+    healthcheck: {test: [CMD-SHELL, pg_isready -U enclave], interval: 3s, retries: 20}
+    volumes: [postgres:/var/lib/postgresql/data]
+  qdrant:
+    image: qdrant/qdrant:v1.16.3
+    restart: unless-stopped
+    volumes: [qdrant:/qdrant/storage]
+  vllm:
+    image: vllm/vllm-openai:latest
+    profiles: [vllm]
+    command: [--model, Qwen/Qwen2.5-7B-Instruct, --enable-auto-tool-choice, --tool-call-parser, hermes]
+    deploy: &gpu {resources: {reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}}}
+  sglang:
+    image: lmsysorg/sglang:latest
+    profiles: [sglang]
+    command: [python3, -m, sglang.launch_server, --model-path, Qwen/Qwen2.5-7B-Instruct, --host, 0.0.0.0, --port, "30000", --tool-call-parser, qwen25]
+    deploy: *gpu
+
+volumes: {postgres: {}, qdrant: {}}

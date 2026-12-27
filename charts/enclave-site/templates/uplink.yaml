@@ -1,0 +1,23 @@
+{{- if .Values.uplink.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ .Release.Name }}-uplink}
+spec:
+  replicas: 1                             # reports are numbered in order, so one process writes them
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: {{ .Release.Name }}-uplink}}
+  template:
+    metadata: {labels: {app: {{ .Release.Name }}-uplink}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: uplink
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [uplink]
+          env: {{- include "enclave.env" . | nindent 12 }}
+          securityContext: {{ include "enclave.hard" . }}
+          resources: {requests: {cpu: 50m, memory: 200Mi}, limits: {memory: 500Mi}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+{{- end }}

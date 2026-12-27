@@ -1,0 +1,5 @@
+apiVersion: v2
+name: enclave-site
+description: One client site of Enclave, the API and the outbound-only uplink. Needs PostgreSQL, Qdrant and a model server.
+version: 0.1.0
+appVersion: "0.1.0"

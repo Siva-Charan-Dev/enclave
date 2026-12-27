@@ -1,0 +1,20 @@
+image: {repository: enclave, tag: dev, pullPolicy: IfNotPresent}
+replicas: 2
+modelUrl: http://vllm:8000/v1
+models: Qwen/Qwen2.5-7B-Instruct          # used until the control plane sends settings; separate several with commas
+qdrantUrl: http://qdrant:6333
+# A secret you create, with the key DATABASE_URL and, if needed, QDRANT_KEY and MODEL_KEY.
+secret: enclave
+# The uplink needs `enclave enroll` once. Leave it off for a site that is not managed from outside.
+uplink: {enabled: false}
+# Pods the API may reach. Everything else, the internet included, is blocked if the cluster enforces network policies.
+network:
+  enabled: true
+  inside:
+    - {labels: {app: postgres}, port: 5432}
+    - {labels: {app: qdrant}, port: 6333}
+    - {labels: {app: vllm}, port: 8000}
+  control: {cidr: 0.0.0.0/0, port: 443}   # where the uplink may go; narrow it to the address of your control plane
+resources:
+  requests: {cpu: 500m, memory: 1Gi}
+  limits: {memory: 3Gi}

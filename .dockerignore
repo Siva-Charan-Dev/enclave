@@ -1,0 +1,7 @@
+.git
+data
+var
+results
+tests
+**/__pycache__
+*.sqlite3*
