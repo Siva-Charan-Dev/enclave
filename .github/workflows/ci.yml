@@ -15,6 +15,10 @@ jobs:
         env: {POSTGRES_PASSWORD: test}
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,6 +28,7 @@ jobs:
       - run: pytest -q
         env:
           TEST_POSTGRES: ${{ matrix.database == 'postgres' && 'postgresql://postgres:test@localhost:5432/postgres' || '' }}
+          TEST_REDIS: ${{ matrix.database == 'postgres' && 'redis://localhost:6379' || '' }}
       - name: Real processes, real search models, stand-in for the language model
         if: matrix.database == 'sqlite'
         run: python scripts/demo.py fake

@@ -17,6 +17,7 @@ import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
+from opentelemetry import trace
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
@@ -24,8 +25,12 @@ from ..agents import ENGINES, Delta, Finish, Run, ToolUse
 from ..contract import SiteConfig
 from ..links import LinkFilter
 from ..llm import ModelError, ModelServer, Turn
-from ..search import Search
+from ..search import Passage, Search
+from .limits import Slots
+from .mcp import DocumentsServer
+from .signin import SignIn, Unreachable
 from .store import GROUP, Caller, Outcome, Store
+from .tracing import OFF, Trace, TracedServer
 
 log = logging.getLogger("enclave.api")
 OPTIONS = (
@@ -106,15 +111,27 @@ MODEL_ERRORS = {
 }
 
 
-def create_app(store: Store, search: Search, server: ModelServer, fallback: SiteConfig, link_hosts: Collection[str] = ()) -> FastAPI:
-    """`link_hosts` may appear as links in answers of the agent. Only the client sets them, not the control plane.
+def create_app(
+    store: Store,
+    search: Search,
+    server: ModelServer,
+    fallback: SiteConfig,
+    link_hosts: Collection[str] = (),
+    signin: SignIn | None = None,
+    slots: Slots | None = None,
+    tracer: trace.Tracer = OFF,
+) -> FastAPI:
+    """`fallback` is used until the control plane has sent settings, so a site also works on its own.
 
-    `fallback` is used until the control plane has sent settings, so a site also works on its own."""
+    `link_hosts` may appear as links in answers of the agent. Only the client sets them, not the control plane."""
+    slots = slots or Slots()
 
     @asynccontextmanager
     async def life(_):
-        yield
+        async with documents_server.running():
+            yield
         await server.close()
+        await slots.close()
 
     app = FastAPI(title="Enclave site", lifespan=life)
     registry = CollectorRegistry()
@@ -135,7 +152,7 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
         registry=registry,
     )
     engines = {name: make() for name, make in ENGINES.items()}
-    cache, busy = {"at": -1e9, "config": fallback}, {"n": 0}
+    cache = {"at": -1e9, "config": fallback}
 
     async def config() -> SiteConfig:
         if time.monotonic() - cache["at"] > 5:
@@ -146,7 +163,13 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
         """A program that serves many people has one key and says per request, in X-Enclave-Groups, for which groups it asks.
         That can only take rights away from the key, never add any."""
         scheme, _, key = request.headers.get("authorization", "").partition(" ")
-        found = await asyncio.to_thread(store.caller, key.strip()) if scheme.lower() == "bearer" and key else None
+        key, found = key.strip(), None
+        if scheme.lower() == "bearer" and key:
+            try:
+                check = signin.caller if signin and not key.startswith("enc_") else store.caller
+                found = await asyncio.to_thread(check, key)
+            except Unreachable:
+                raise Problem(503, "sign_in_unreachable", "The identity provider cannot be reached.") from None
         if not found:
             raise Problem(401, "invalid_api_key", "The API key is missing or not valid.", {"WWW-Authenticate": "Bearer"})
         narrow = request.headers.get("x-enclave-groups")
@@ -158,6 +181,25 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
         return Caller(found.workspace, asked)
 
     Who = Annotated[Caller, Depends(caller)]
+
+    def look_up(c: SiteConfig, who: Caller, query: str) -> list[Passage]:
+        try:
+            return search.find(who.workspace, query, c.passages, c.search, who.groups)
+        except Exception as e:
+            log.error("search failed: %s", type(e).__name__)
+            raise ModelError("search_failed") from e
+
+    async def find_for_mcp(who: Caller, query: str) -> list[Passage]:
+        return await asyncio.to_thread(look_up, await config(), who, query)
+
+    def refuse(e: Exception) -> Response:
+        if isinstance(e, Problem):
+            return _error(e.status, e.code, e.message, e.headers)
+        log.error("sign-in failed: %s", type(e).__name__)
+        return _error(503, "unavailable", "The key cannot be checked right now.")
+
+    documents_server = DocumentsServer(store, find_for_mcp, caller, refuse)
+    app.mount("/mcp", documents_server)
 
     @app.exception_handler(Problem)
     async def _problem(_, e: Problem):
@@ -186,7 +228,7 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
         return {"object": "list", "data": [{"id": m, "object": "model", "created": 0, "owned_by": "enclave"} for m in ["agent", *c.models]]}
 
     @app.post("/v1/chat/completions")
-    async def chat(body: ChatRequest, who: Who):
+    async def chat(body: ChatRequest, who: Who, request: Request):
         c = await config()
         agent = body.model == "agent" or body.model.startswith("agent/")
         model = (body.model.partition("/")[2] or c.default_model) if agent else body.model
@@ -194,22 +236,26 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
             raise Problem(404, "model_not_found", "This model is not available at this site.")
         if await asyncio.to_thread(store.spent_today, who.workspace) >= c.daily_tokens:
             raise Problem(429, "insufficient_quota", "This workspace has used its tokens for today.")
-        if busy["n"] >= c.max_parallel:
+        slot = await slots.take(c.max_parallel)
+        if slot is None:
             raise Problem(429, "rate_limit_exceeded", "Too many requests at once. Try again shortly.", {"Retry-After": "2"})
         options = {k: v for k in OPTIONS if (v := getattr(body, k)) is not None}
         messages = [m.model_dump(exclude_none=True) for m in body.messages]
         tools = [t.model_dump() for t in body.tools]
+        kind = "invoke_agent" if agent else "chat"
+        about = {"gen_ai.operation.name": kind, "gen_ai.request.model": model}
+        spans = Trace(tracer, f"{kind} {model}", request.headers, **about)
+        traced = TracedServer(server, spans)
         if agent:
 
             def find(query: str):
-                try:
-                    return search.find(who.workspace, query, c.passages, c.search, who.groups)
-                except Exception as e:
-                    log.error("search failed: %s", type(e).__name__)
-                    raise ModelError("search_failed") from e
+                with spans.step("search", **{"enclave.search.mode": c.search}) as span:
+                    found = look_up(c, who, query)
+                    span.set_attribute("enclave.search.results", len(found))
+                    return found
 
             run = Run(
-                server,
+                traced,
                 model,
                 [_plain(m) for m in messages],
                 find,
@@ -221,10 +267,9 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
             )
             events = _without_links(engines[c.engine].run(run), LinkFilter(link_hosts))
         else:
-            events = _direct(server, model, messages, tools, options)
+            events = _direct(traced, model, messages, tools, options)
         outcome = Outcome(model, "agent" if agent else "chat")
-        busy["n"] += 1
-        events = _counted(events, who.workspace, outcome)
+        events = _counted(events, who.workspace, outcome, slot, spans)
         head = {"id": f"chatcmpl-{uuid.uuid4().hex}", "created": int(time.time()), "model": body.model}
         # The answer starts only once the model has said something, so a dead model server still gives a proper status code.
         opening = []
@@ -253,7 +298,7 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
         }
         return out | ({"enclave": _extra(end)} if agent else {})
 
-    async def _counted(events, who: str, o: Outcome):
+    async def _counted(events, who: str, o: Outcome, slot: str, spans: Trace):
         """Passes events on and counts the request once, however it ends: done, failed, or the caller hung up."""
         began, waiting = time.monotonic(), True
         o.failure = "cancelled"
@@ -276,12 +321,13 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
             log.error("request failed: %s", type(e).__name__)  # the message could hold text of the client
             raise ModelError("model_failed") from e
         finally:
-            busy["n"] -= 1
             done.labels(o.model, o.kind, o.failure or "ok").inc()
             seconds.labels(o.model, o.kind).observe(time.monotonic() - began)
             tokens.labels(o.model, "in").inc(o.prompt_tokens)
             tokens.labels(o.model, "out").inc(o.completion_tokens)
-            await asyncio.shield(asyncio.to_thread(store.count, who, o))
+            used = {"gen_ai.usage.input_tokens": o.prompt_tokens, "gen_ai.usage.output_tokens": o.completion_tokens}
+            spans.end(o.failure, **used, **{"enclave.refused": o.refused})
+            await asyncio.shield(asyncio.gather(slots.give_back(slot), asyncio.to_thread(store.count, who, o)))
 
     @app.get("/v1/documents")
     async def list_documents(who: Who):

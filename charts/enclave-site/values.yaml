@@ -3,6 +3,12 @@ replicas: 2
 modelUrl: http://vllm:8000/v1
 models: Qwen/Qwen2.5-7B-Instruct          # used until the control plane sends settings; separate several with commas
 qdrantUrl: http://qdrant:6333
+# Optional parts. Each address has to be listed under network.inside too.
+#   ENCLAVE_REDIS_URL: redis://redis:6379                    one limit for all copies of the API
+#   ENCLAVE_OIDC_ISSUER, _AUDIENCE, _JWKS_URL                sign-in with the client's identity provider
+#   ENCLAVE_OTLP_URL: http://collector:4318/v1/traces        traces
+#   ENCLAVE_LINK_HOSTS: wiki.example.com                     hosts that may appear as links in answers
+env: {}
 # A secret you create, with the key DATABASE_URL and, if needed, QDRANT_KEY and MODEL_KEY.
 secret: enclave
 # The uplink needs `enclave enroll` once. Leave it off for a site that is not managed from outside.

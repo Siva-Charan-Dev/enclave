@@ -57,10 +57,25 @@ def fallback() -> SiteConfig:
 def serve(a):
     import uvicorn
 
+    from .node import limits, tracing
     from .node.api import create_app
+    from .node.signin import SignIn
 
-    hosts = [h.strip() for h in env("LINK_HOSTS", "").split(",") if h.strip()]
-    uvicorn.run(create_app(make_store(), make_search(), make_server(), fallback(), hosts), host=a.host, port=a.port, log_level="info")
+    signin = None
+    if issuer := env("OIDC_ISSUER", ""):
+        claims = env("OIDC_WORKSPACE_CLAIM", "workspace"), env("OIDC_GROUPS_CLAIM", "groups")
+        signin = SignIn(issuer, env("OIDC_AUDIENCE"), env("OIDC_JWKS_URL"), *claims)
+    app = create_app(
+        make_store(),
+        make_search(),
+        make_server(),
+        fallback(),
+        [h.strip() for h in env("LINK_HOSTS", "").split(",") if h.strip()],
+        signin,
+        limits.connect(url) if (url := env("REDIS_URL", "")) else None,
+        tracing.make_tracer(url) if (url := env("OTLP_URL", "")) else tracing.OFF,
+    )
+    uvicorn.run(app, host=a.host, port=a.port, log_level="info")
 
 
 def control(a):
