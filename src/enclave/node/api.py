@@ -9,6 +9,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Collection
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from ..agents import ENGINES, Delta, Finish, Run, ToolUse
 from ..contract import SiteConfig
+from ..links import LinkFilter
 from ..llm import ModelError, ModelServer, Turn
 from ..search import Search
 from .store import GROUP, Caller, Outcome, Store
@@ -104,8 +106,10 @@ MODEL_ERRORS = {
 }
 
 
-def create_app(store: Store, search: Search, server: ModelServer, fallback: SiteConfig) -> FastAPI:
-    """`fallback` is used until the control plane has sent settings, so a site also works on its own."""
+def create_app(store: Store, search: Search, server: ModelServer, fallback: SiteConfig, link_hosts: Collection[str] = ()) -> FastAPI:
+    """`link_hosts` may appear as links in answers of the agent. Only the client sets them, not the control plane.
+
+    `fallback` is used until the control plane has sent settings, so a site also works on its own."""
 
     @asynccontextmanager
     async def life(_):
@@ -204,8 +208,18 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
                     log.error("search failed: %s", type(e).__name__)
                     raise ModelError("search_failed") from e
 
-            run = Run(server, model, [_plain(m) for m in messages], find, c.max_steps, c.search_first, c.check, tools, options)
-            events = engines[c.engine].run(run)
+            run = Run(
+                server,
+                model,
+                [_plain(m) for m in messages],
+                find,
+                c.max_steps,
+                c.search_first,
+                c.check,
+                client_tools=tools,
+                options=options,
+            )
+            events = _without_links(engines[c.engine].run(run), LinkFilter(link_hosts))
         else:
             events = _direct(server, model, messages, tools, options)
         outcome = Outcome(model, "agent" if agent else "chat")
@@ -326,6 +340,20 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
     return app
 
 
+async def _without_links(events, links: LinkFilter):
+    async for e in events:
+        if isinstance(e, Delta):
+            if text := links.feed(e.text):
+                yield Delta(text)
+            continue
+        if rest := links.end():
+            yield Delta(rest)
+        if isinstance(e, Finish):
+            e.links_removed = links.removed
+            e.text = LinkFilter(links.allowed).clean(e.text)
+        yield e
+
+
 async def _direct(server: ModelServer, model, messages, tools, options):
     async for part in server.chat(model, messages, tools or None, **options):
         if isinstance(part, Turn):
@@ -356,7 +384,13 @@ def _extra(end: Finish) -> dict:
         {"number": n, "document": end.sources[n - 1].document_id, "title": end.sources[n - 1].title, "text": end.sources[n - 1].text}
         for n in end.cited
     ]
-    return {"citations": cited, "invented_citations": end.invented, "refused": end.refused, "steps": end.steps}
+    return {
+        "citations": cited,
+        "invented_citations": end.invented,
+        "refused": end.refused,
+        "steps": end.steps,
+        "links_removed": end.links_removed,
+    }
 
 
 async def _stream(opening, events, head: dict, want_usage: bool):

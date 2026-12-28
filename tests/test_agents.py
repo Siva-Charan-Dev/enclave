@@ -82,6 +82,17 @@ def test_the_callers_tools_go_back_to_the_caller(engine):
     assert end.reason == "tool_calls" and [c["function"]["name"] for c in end.tool_calls] == ["send_mail"] and searched == []
 
 
+def test_passages_are_wrapped_in_a_mark_nobody_can_guess(engine):
+    marks = set()
+    for _ in range(2):
+        model = FakeModel("You get 28 days [1].")
+        play(engine, model)
+        tool = next(m["content"] for m in model.requests[0]["messages"] if m["role"] == "tool")
+        marks.add(tool.split(">")[0])
+        assert tool.split(">")[0].replace("<", "</") + ">" in tool and "28 days" in tool
+    assert len(marks) == 2
+
+
 def test_check_refuses_before_answering(engine):
     model = FakeModel("NO", "You get 28 days [1].")
     events, end, _ = play(engine, model, check=True)

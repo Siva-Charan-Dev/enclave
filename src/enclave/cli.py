@@ -59,7 +59,8 @@ def serve(a):
 
     from .node.api import create_app
 
-    uvicorn.run(create_app(make_store(), make_search(), make_server(), fallback()), host=a.host, port=a.port, log_level="info")
+    hosts = [h.strip() for h in env("LINK_HOSTS", "").split(",") if h.strip()]
+    uvicorn.run(create_app(make_store(), make_search(), make_server(), fallback(), hosts), host=a.host, port=a.port, log_level="info")
 
 
 def control(a):
@@ -150,6 +151,14 @@ def evaluate(a):
     )
 
 
+def attack(a):
+    from .attack import run
+
+    os.environ.setdefault("ENCLAVE_QDRANT", ":memory:")
+    options = {"temperature": 0, "seed": 7, "max_tokens": 600} | ({"reasoning_effort": a.reasoning} if a.reasoning else {})
+    run(make_search(), make_server(), a.folder, a.model, a.questions, options, a.out)
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -196,6 +205,12 @@ def main(argv=None):
     c.add_argument("--check", nargs="+", choices=["on", "off"], default=["off"], help="ask first whether the passages hold the answer")
     c.add_argument("--seed", type=int, default=7, help="which questions are drawn")
     c.add_argument("--leave-out", nargs="*", type=Path, default=[], help="JSONL files whose questions must not be drawn")
+    c = command("attack", attack, "plant instructions in documents and count how often the agent obeys")
+    c.add_argument("folder", type=Path)
+    c.add_argument("--out", type=Path, required=True)
+    c.add_argument("--model", required=True)
+    c.add_argument("--questions", type=int, default=40)
+    c.add_argument("--reasoning", default="")
     a = p.parse_args(argv)
     a.run(a)
 
