@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enclave fleet</title>
+<style>
+:root { --bg:#f6f7f9; --card:#fff; --ink:#17202b; --soft:#5a6675; --line:#dfe4ea; --ok:#1a7f4b; --bad:#b3261e; --warn:#8a5a00; --bar:#2f6fbd; --track:#e6ebf1; color-scheme:light }
+@media (prefers-color-scheme:dark) { :root { --bg:#12161c; --card:#1b2129; --ink:#e8ecf1; --soft:#9aa7b6; --line:#2d3642; --ok:#5cc98d; --bad:#ff8f86; --warn:#e6b455; --bar:#6ba6ec; --track:#2a323d; color-scheme:dark } }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,sans-serif }
+main { max-width:1080px; margin:0 auto; padding:28px 20px 60px }
+h1 { font-size:22px; margin:0 } h2 { font-size:16px; margin:32px 0 10px }
+.soft { color:var(--soft) } .right { text-align:right; font-variant-numeric:tabular-nums }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; overflow-x:auto }
+table { width:100%; border-collapse:collapse } th { font-weight:500; color:var(--soft); text-align:left; font-size:13px }
+th,td { padding:10px 14px; border-bottom:1px solid var(--line); white-space:nowrap } tr:last-child td { border-bottom:0 } th.right { text-align:right }
+.ok { color:var(--ok) } .down,.silent { color:var(--bad) } .never,.wait { color:var(--warn) }
+.rollout { padding:16px 18px } .rollout + .rollout { border-top:1px solid var(--line) }
+.waves { display:flex; gap:12px; margin-top:12px } .wave { flex:1; min-width:90px }
+.track { height:8px; border-radius:4px; background:var(--track); overflow:hidden } .fill { height:100%; background:var(--bar) }
+.back .fill { background:var(--bad) }
+code { font:13px ui-monospace,monospace; overflow-wrap:anywhere }
+form { display:flex; gap:8px; flex-wrap:wrap; margin-top:20px }
+input,button { font:inherit; padding:8px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink) } button { cursor:pointer }
+:focus-visible { outline:2px solid var(--bar); outline-offset:2px }
+</style>
+<main>
+  <h1>Enclave fleet</h1>
+  <div id="summary" class="soft" role="status"></div>
+  <form id="login"><label for="token" class="soft">Admin token</label><input id="token" type="password" autocomplete="off" required><button>Show the fleet</button></form>
+  <div id="fleet" hidden>
+    <h2>Rollouts</h2><div id="rollouts" class="card"></div>
+    <h2>Sites, last 24 hours</h2>
+    <div class="card"><table><thead><tr><th>Site<th>Client<th>Status<th>Last call<th class="right">Settings<th class="right">Requests<th class="right">Failed<th class="right">Refused<th class="right">95% done within</tr></thead><tbody id="sites"></tbody></table></div>
+    <p class="soft">These numbers are all that the sites send. Questions, documents and answers stay with the clients.</p>
+  </div>
+</main>
+<script>
+let token = "", timer;
+const $ = id => document.getElementById(id), num = n => n.toLocaleString("en");
+// Text is only ever set as text, never as HTML.
+const el = (tag, cls = "", ...kids) => { const e = document.createElement(tag); e.className = cls; e.append(...kids.map(k => k instanceof Node ? k : String(k))); return e };
+const ago = t => { if (!t) return "–"; const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago` };
+const get = async path => { const r = await fetch(path, { headers: { Authorization: `Bearer ${token}` } }); if (!r.ok) throw new Error(r.status === 401 ? "The token is wrong." : `The control plane answered with ${r.status}.`); return r.json() };
+
+function site(s) {
+  const failed = Object.entries(s.use.failures).filter(([k]) => k !== "cancelled").reduce((a, [, n]) => a + n, 0), c = s.config;
+  const down = ["database", "model_server", "search"].filter(k => s[k] === "down").map(k => k.replace("_", " "));
+  const status = s.status === "down" ? `${down.join(", ")} down` : s.status;
+  return el("tr", "", el("td", "", s.site), el("td", "soft", s.tenant), el("td", s.status.split(" ")[0], status), el("td", "soft", ago(s.seen)),
+    el("td", "right" + (c.running === c.wanted ? "" : " wait"), c.running === c.wanted ? `v${c.wanted}` : `v${c.running ?? "–"} → v${c.wanted}`),
+    el("td", "right", num(s.use.requests)), el("td", "right" + (failed > 0.05 * s.use.requests ? " down" : ""), num(failed)), el("td", "right", num(s.use.refused)),
+    el("td", "right", !s.use.requests ? "–" : s.use.p95_seconds_at_most ? `${s.use.p95_seconds_at_most} s` : "over 60 s"));
+}
+function rollout(r) {
+  const change = Object.entries(r.plan.change).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", "), back = r.state === "rolled back";
+  const waves = el("div", "waves" + (back ? " back" : ""));
+  for (let w = 1; w <= Math.max(...r.sites.map(s => s.wave)); w++) {
+    const mine = r.sites.filter(s => s.wave === w), on = mine.filter(s => s.state === "running").length, fill = el("div", "fill");
+    fill.style.width = `${100 * on / mine.length}%`;
+    waves.append(el("div", "wave", el("div", "track", fill), el("div", "soft", `Wave ${w}: ${on} of ${mine.length}${back && on ? ", taken back" : ""}`)));
+  }
+  const word = el("strong", back ? "down" : r.state === "done" ? "ok" : "wait", r.state[0].toUpperCase() + r.state.slice(1));
+  return el("div", "rollout", el("div", "", word, ` · ${r.note} `, el("span", "soft", `· started ${ago(r.made)}`)), el("code", "", change), waves);
+}
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    const [f, r] = await Promise.all([get("/admin/fleet"), get("/admin/rollouts")]), ok = f.sites.filter(s => s.status === "ok").length;
+    $("sites").replaceChildren(...f.sites.map(site));
+    $("rollouts").replaceChildren(...(r.rollouts.length ? r.rollouts.slice(0, 5).map(rollout) : [el("div", "rollout soft", "None so far.")]));
+    $("summary").textContent = `${ok} of ${f.sites.length} sites are healthy`;
+    $("login").hidden = true; $("login").style.display = "none"; $("fleet").hidden = false;
+  } catch (e) { $("summary").textContent = e.message; if ($("fleet").hidden) return }
+  timer = setTimeout(refresh, 5000);
+}
+$("login").addEventListener("submit", e => { e.preventDefault(); token = $("token").value; refresh() });   // kept in memory only
+</script>
+</html>

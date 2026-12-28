@@ -189,6 +189,11 @@ def test_a_sick_fleet_is_refused(fleet):
     assert len(fleet.rollout()["sites"]) == 9
 
 
+def test_the_page_holds_no_data(fleet):
+    r = fleet.http.get("/")
+    assert r.status_code == 200 and "site-0" not in r.text and "connect-src 'self'" in r.headers["content-security-policy"]
+
+
 def test_strangers_cannot_roll_out(fleet):
     assert fleet.http.post("/admin/rollouts", json={"change": {"engine": "loop"}}).status_code == 401
     assert fleet.http.get("/admin/rollouts").status_code == 401

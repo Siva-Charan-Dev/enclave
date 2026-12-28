@@ -7,11 +7,13 @@ import base64
 import hmac
 import secrets
 import time
+from importlib.resources import files
 from typing import Annotated
 
 import sqlalchemy as sa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from ..contract import BUCKETS, EnrollRequest, EnrollResponse, SiteConfig, SyncRequest, SyncResponse, digest, fingerprint, sign
@@ -48,6 +50,7 @@ reports = sa.Table(
     sa.Column("body", sa.JSON, nullable=False),
 )
 tables(T)
+PAGE = files(__package__).joinpath("page.html").read_text(encoding="utf8")
 Name = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{1,38}$")]
 
 
@@ -217,6 +220,12 @@ def create_app(database: str, signing_key: Ed25519PrivateKey, admin_token: str, 
                     }
                 )
         return {"sites": out}
+
+    @app.get("/", include_in_schema=False)
+    def page():
+        """Holds no data itself. It asks for the admin token and reads the fleet with it."""
+        rules = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"
+        return HTMLResponse(PAGE, headers={"Content-Security-Policy": rules, "Referrer-Policy": "no-referrer"})
 
     @app.get("/healthz")
     def alive():
