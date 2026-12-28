@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..contract import BUCKETS, EnrollRequest, EnrollResponse, SiteConfig, SyncRequest, SyncResponse, digest, fingerprint, sign
 from ..database import connect, insert
+from .rollout import NewRollout, Rollouts, health, tables
 
 T = sa.MetaData()
 tenants = sa.Table("tenants", T, sa.Column("id", sa.String(40), primary_key=True), sa.Column("name", sa.String(200), nullable=False))
@@ -46,6 +47,7 @@ reports = sa.Table(
     sa.Column("start", sa.BigInteger, nullable=False, index=True),
     sa.Column("body", sa.JSON, nullable=False),
 )
+tables(T)
 Name = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{1,38}$")]
 
 
@@ -93,6 +95,8 @@ def create_app(database: str, signing_key: Ed25519PrivateKey, admin_token: str, 
         token = f"{id}.{secrets.token_urlsafe(32)}.{fingerprint(public)}"
         return token, {"token": digest(token), "token_until": int(clock()) + 86400}
 
+    rollouts = Rollouts(db, T, newest, add_config, clock)
+
     # for sites
 
     @app.post("/v1/enroll")
@@ -115,6 +119,8 @@ def create_app(database: str, signing_key: Ed25519PrivateKey, admin_token: str, 
             for r in body.reports:
                 c.execute(insert(db, reports).values(site=id, number=r.number, start=r.start, body=r.model_dump()).on_conflict_do_nothing())
             c.execute(sites.update().where(sites.c.id == id).values(seen=int(clock()), state=body.model_dump(exclude={"reports"})))
+        rollouts.tick()
+        with db.connect() as c:
             config = newest(c, id)
         return SyncResponse(
             stored=[r.number for r in body.reports], config=sign(signing_key, id, config) if config.version > body.config_version else None
@@ -163,12 +169,34 @@ def create_app(database: str, signing_key: Ed25519PrivateKey, admin_token: str, 
             with db.begin() as c:
                 if not c.scalar(sa.select(sites.c.id).where(sites.c.id == id)):
                     raise HTTPException(404, "no such site")
+                if rollouts.busy(c, id):
+                    raise HTTPException(409, "a rollout is changing this site; stop it first")
                 if (now := newest(c, id).version) != body.version:
                     raise HTTPException(409, f"the settings are at version {now} now")
                 add_config(c, id, now + 1, body)
         except sa.exc.IntegrityError:
             raise HTTPException(409, "someone else changed the settings at the same time") from None
         return {"site": id, "version": now + 1}
+
+    @app.post("/admin/rollouts", status_code=201, dependencies=[Depends(admin)])
+    def start_rollout(body: NewRollout):
+        """Gives a change of settings to a few sites first. See rollout.py for when it goes on and when it goes back."""
+        try:
+            return {"id": rollouts.start(body)}
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+
+    @app.get("/admin/rollouts", dependencies=[Depends(admin)])
+    def list_rollouts():
+        rollouts.tick()
+        return {"rollouts": rollouts.list()}
+
+    @app.post("/admin/rollouts/{id}/stop", dependencies=[Depends(admin)])
+    def stop_rollout(id: str):
+        """Every site that has the new settings gets its old ones back."""
+        if not rollouts.stop(id):
+            raise HTTPException(404, "no such rollout is running")
+        return {"id": id, "state": "rolled back"}
 
     @app.get("/admin/fleet", dependencies=[Depends(admin)])
     def fleet(hours: int = 24):
@@ -177,16 +205,13 @@ def create_app(database: str, signing_key: Ed25519PrivateKey, admin_token: str, 
             for s in c.execute(sa.select(sites).order_by(sites.c.tenant, sites.c.id)).mappings().all():
                 config, state = newest(c, s["id"]), s["state"] or {}
                 bodies = c.scalars(sa.select(reports.c.body).where(reports.c.site == s["id"], reports.c.start > now - hours * 3600)).all()
-                status = (
-                    "never seen" if not s["seen"] else "silent" if now - s["seen"] > 600 else "down" if "down" in state.values() else "ok"
-                )
                 out.append(
                     {
                         "site": s["id"],
                         "tenant": s["tenant"],
-                        "status": status,
+                        "status": health(s, now),
                         "seen": s["seen"],
-                        **{k: state.get(k) for k in ("software", "database", "model_server", "search")},
+                        **{k: state.get(k) for k in ("software", "database", "model_server", "search", "ledger")},
                         "config": {"wanted": config.version, "running": state.get("config_version")},
                         "use": _sum(bodies),
                     }
