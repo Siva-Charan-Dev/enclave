@@ -16,6 +16,10 @@ flowchart LR
   control -. "signed settings" .-> up
 ```
 
+![A 42-second tour: answers from documents, a secret document, a poisoned document, what leaves the site, and a rollout that is taken back](docs/demo.gif)
+
+*Real answers from Qwen3 4B on one graphics card; the twelve sites at the end are simulated. [As a video](docs/demo.mp4).*
+
 ## What it does
 
 - **OpenAI-compatible API**, with streaming and tool calls. Existing programs change only the address and the key.
