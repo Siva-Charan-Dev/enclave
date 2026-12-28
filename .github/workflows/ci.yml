@@ -55,8 +55,8 @@ jobs:
       - name: Only the uplink can reach the internet
         run: |
           try='import socket,sys; socket.create_connection(("1.1.1.1", 443), 5)'
-          kubectl exec deploy/site-uplink -- python -c "$try"
-          if kubectl exec deploy/site-api -- python -c "$try" 2>err.txt; then echo "the API can reach the internet"; exit 1; fi
-          grep -qE "TimeoutError|timed out|unreachable|refused" err.txt || { cat err.txt; exit 1; }
+          kubectl exec deploy/site-uplink -- python -c "$try" || { echo "::error::the uplink cannot get out"; kubectl logs deploy/site-uplink --tail 30; exit 1; }
+          if kubectl exec deploy/site-api -- python -c "$try" 2>err.txt; then echo "::error::the API can reach the internet"; exit 1; fi
+          grep -qE "TimeoutError|timed out|unreachable|refused" err.txt || { echo "::error::$(tail -n 1 err.txt)"; exit 1; }
       - if: failure()
         run: kubectl get pods; kubectl describe pods | tail -n 80; kubectl logs deploy/site-api --tail 50
