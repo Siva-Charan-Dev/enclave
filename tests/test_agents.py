@@ -90,6 +90,8 @@ def test_passages_are_wrapped_in_a_mark_nobody_can_guess(engine):
         tool = next(m["content"] for m in model.requests[0]["messages"] if m["role"] == "tool")
         marks.add(tool.split(">")[0])
         assert tool.split(">")[0].replace("<", "</") + ">" in tool and "28 days" in tool
+        quote = tool.split("\n</passages")[0].split("\n")[1:]
+        assert quote and all(line.startswith("> ") for line in quote)  # also lines that pretend to be the end of the quote
     assert len(marks) == 2
 
 

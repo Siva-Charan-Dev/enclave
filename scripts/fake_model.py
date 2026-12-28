@@ -15,7 +15,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        passage = re.search(r"\[1\] .*\n(.*)", next((m["content"] for m in reversed(body["messages"]) if m["role"] == "tool"), ""))
+        passage = re.search(r"\[1\] .*\n(?:> )?(.*)", next((m["content"] for m in reversed(body["messages"]) if m["role"] == "tool"), ""))
         text = f"{passage[1]} [1]" if passage else "I can't find this in the documents."
         chunks = [{"choices": [{"delta": {"content": w + " "}}]} for w in text.split()]
         chunks += [
