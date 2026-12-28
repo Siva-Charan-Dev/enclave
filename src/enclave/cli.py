@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -106,11 +107,23 @@ def key(a):
     store = make_store()
     if a.action == "create":
         Search._name(a.name)  # refuses names that cannot be a workspace
-        print(store.create_key(a.name, a.label))
+        print(store.create_key(a.name, a.label, a.groups))
     elif a.action == "revoke":
         print("revoked", store.revoke_key(a.name))
     else:
         print(json.dumps(store.list_keys(), indent=2))
+
+
+def ledger(a):
+    store = make_store()
+    if a.check:
+        try:
+            print(f"{store.check_ledger(a.seen)} entries, none changed")
+        except ValueError as e:
+            sys.exit(str(e))
+    else:
+        for r in store.read_ledger(a.last):
+            print(r["n"], time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(r["at"])), r["hash"][:12], r["body"])
 
 
 def evaluate(a):
@@ -165,6 +178,11 @@ def main(argv=None):
     c.add_argument("action", choices=["create", "list", "revoke"])
     c.add_argument("name", nargs="?", default="", help="workspace to create a key for, or start of the hash to revoke")
     c.add_argument("--label", default="")
+    c.add_argument("--groups", nargs="*", default=[], help="may also read documents that are limited to these groups")
+    c = command("ledger", ledger, "site: everything that was sent out")
+    c.add_argument("--check", action="store_true", help="look for changed or missing entries")
+    c.add_argument("--seen", default="0" * 64, help="a hash the control plane has noted, to find a rewritten ledger too")
+    c.add_argument("--last", type=int, default=10)
     c = command("eval", evaluate, "measure search and answers on questions with known answers")
     c.add_argument("folder", type=Path)
     c.add_argument("--out", type=Path, required=True)

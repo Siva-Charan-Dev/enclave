@@ -23,7 +23,7 @@ from ..agents import ENGINES, Delta, Finish, Run, ToolUse
 from ..contract import SiteConfig
 from ..llm import ModelError, ModelServer, Turn
 from ..search import Search
-from .store import Outcome, Store
+from .store import GROUP, Caller, Outcome, Store
 
 log = logging.getLogger("enclave.api")
 OPTIONS = (
@@ -82,6 +82,7 @@ class ChatRequest(BaseModel):
 class Document(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     text: str = Field(min_length=1, max_length=5_000_000)
+    groups: list[Annotated[str, Field(pattern=f"^{GROUP}$")]] = Field([], max_length=100)  # who may read it; empty: everyone here
 
 
 class Problem(Exception):
@@ -137,14 +138,22 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
             cache["config"], cache["at"] = await asyncio.to_thread(store.config) or fallback, time.monotonic()
         return cache["config"]
 
-    async def workspace(request: Request) -> str:
+    async def caller(request: Request) -> Caller:
+        """A program that serves many people has one key and says per request, in X-Enclave-Groups, for which groups it asks.
+        That can only take rights away from the key, never add any."""
         scheme, _, key = request.headers.get("authorization", "").partition(" ")
-        found = await asyncio.to_thread(store.workspace_of, key.strip()) if scheme.lower() == "bearer" and key else None
+        found = await asyncio.to_thread(store.caller, key.strip()) if scheme.lower() == "bearer" and key else None
         if not found:
             raise Problem(401, "invalid_api_key", "The API key is missing or not valid.", {"WWW-Authenticate": "Bearer"})
-        return found
+        narrow = request.headers.get("x-enclave-groups")
+        if narrow is None:
+            return found
+        asked = frozenset(g.strip() for g in narrow.split(",") if g.strip())
+        if not asked <= found.groups:
+            raise Problem(403, "group_not_allowed", "The key does not have all of these groups.")
+        return Caller(found.workspace, asked)
 
-    Workspace = Annotated[str, Depends(workspace)]
+    Who = Annotated[Caller, Depends(caller)]
 
     @app.exception_handler(Problem)
     async def _problem(_, e: Problem):
@@ -168,18 +177,18 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
         return _error(503, "database_unreachable", "The database cannot be reached.")
 
     @app.get("/v1/models")
-    async def models(_: Workspace):
+    async def models(_: Who):
         c = await config()
         return {"object": "list", "data": [{"id": m, "object": "model", "created": 0, "owned_by": "enclave"} for m in ["agent", *c.models]]}
 
     @app.post("/v1/chat/completions")
-    async def chat(body: ChatRequest, who: Workspace):
+    async def chat(body: ChatRequest, who: Who):
         c = await config()
         agent = body.model == "agent" or body.model.startswith("agent/")
         model = (body.model.partition("/")[2] or c.default_model) if agent else body.model
         if model not in c.models:
             raise Problem(404, "model_not_found", "This model is not available at this site.")
-        if await asyncio.to_thread(store.spent_today, who) >= c.daily_tokens:
+        if await asyncio.to_thread(store.spent_today, who.workspace) >= c.daily_tokens:
             raise Problem(429, "insufficient_quota", "This workspace has used its tokens for today.")
         if busy["n"] >= c.max_parallel:
             raise Problem(429, "rate_limit_exceeded", "Too many requests at once. Try again shortly.", {"Retry-After": "2"})
@@ -190,7 +199,7 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
 
             def find(query: str):
                 try:
-                    return search.find(who, query, c.passages, c.search)
+                    return search.find(who.workspace, query, c.passages, c.search, who.groups)
                 except Exception as e:
                     log.error("search failed: %s", type(e).__name__)
                     raise ModelError("search_failed") from e
@@ -201,7 +210,7 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
             events = _direct(server, model, messages, tools, options)
         outcome = Outcome(model, "agent" if agent else "chat")
         busy["n"] += 1
-        events = _counted(events, who, outcome)
+        events = _counted(events, who.workspace, outcome)
         head = {"id": f"chatcmpl-{uuid.uuid4().hex}", "created": int(time.time()), "model": body.model}
         # The answer starts only once the model has said something, so a dead model server still gives a proper status code.
         opening = []
@@ -261,29 +270,38 @@ def create_app(store: Store, search: Search, server: ModelServer, fallback: Site
             await asyncio.shield(asyncio.to_thread(store.count, who, o))
 
     @app.get("/v1/documents")
-    async def list_documents(who: Workspace):
-        return {"object": "list", "data": await asyncio.to_thread(store.documents, who)}
+    async def list_documents(who: Who):
+        found = await asyncio.to_thread(store.documents, who.workspace)
+        return {"object": "list", "data": [d for d in found if who.may_read(d)]}
 
     @app.put("/v1/documents/{id}")
-    async def put_document(id: str, body: Document, who: Workspace):
+    async def put_document(id: str, body: Document, who: Who):
         if not 1 <= len(id) <= 100:
             raise Problem(400, "invalid_request", "The id has to have 1 to 100 characters.")
-        sha = hashlib.sha256(f"{body.title}\0{body.text}".encode()).hexdigest()
+        if not who.groups.issuperset(body.groups):
+            raise Problem(403, "group_not_allowed", "A key can only give a document groups that it has itself.")
+        groups = sorted(set(body.groups))
+        sha = hashlib.sha256(json.dumps([body.title, body.text, groups]).encode()).hexdigest()
 
         def save():
-            old = store.document(who, id)
+            old = store.document(who.workspace, id)
+            if old and not who.may_read(old):
+                raise Problem(403, "group_not_allowed", "This id belongs to a document that this key may not change.")
             if old and old["sha256"] == sha:
                 return old | {"changed": False}
-            n = search.add(who, id, body.title, body.text)
-            store.save_document(who, id, body.title, sha, n)
-            return store.document(who, id) | {"changed": True}
+            n = search.add(who.workspace, id, body.title, body.text, groups)
+            store.save_document(who.workspace, id, body.title, sha, n, groups)
+            return store.document(who.workspace, id) | {"changed": True}
 
         return await asyncio.to_thread(save)
 
     @app.delete("/v1/documents/{id}", status_code=204)
-    async def delete_document(id: str, who: Workspace):
-        await asyncio.to_thread(search.remove, who, id)
-        if not await asyncio.to_thread(store.forget_document, who, id):
+    async def delete_document(id: str, who: Who):
+        old = await asyncio.to_thread(store.document, who.workspace, id)
+        if old and not who.may_read(old):
+            raise Problem(403, "group_not_allowed", "This id belongs to a document that this key may not change.")
+        await asyncio.to_thread(search.remove, who.workspace, id)
+        if not await asyncio.to_thread(store.forget_document, who.workspace, id):
             raise Problem(404, "not_found", "There is no such document.")
         return Response(status_code=204)
 

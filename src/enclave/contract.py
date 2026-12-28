@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 ModelName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$")]
+Hash = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Count = Annotated[int, Field(ge=0, le=10**15)]
 Failure = Literal["model_unreachable", "model_timeout", "model_failed", "model_rejected", "search_failed", "cancelled", "internal"]
 State = Literal["ok", "down"]
@@ -71,6 +72,7 @@ class SyncRequest(Strict):
     database: State
     model_server: State
     search: State
+    ledger: Hash  # head of the site's ledger before this message; see Store.check_ledger
     reports: list[Report] = Field(max_length=100)
 
 

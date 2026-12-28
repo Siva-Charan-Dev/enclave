@@ -1,5 +1,8 @@
 """Search over a workspace's documents: words (BM25) and meaning (vectors), fused by rank, then reranked.
 
+Every passage carries the groups that may read it. The filter runs inside both searches, before ranking: a passage the caller
+may not read is never a candidate, so it cannot reach the reranker or the model.
+
 Each workspace has its own Qdrant collection. A forgotten filter can therefore never show one team the documents of another,
 and word rarity is counted per workspace, so it does not leak across either.
 """
@@ -8,6 +11,7 @@ import contextlib
 import re
 import threading
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from qdrant_client import QdrantClient, models
@@ -16,6 +20,7 @@ from .embed import Embedder, Reranker, term_id, terms
 
 K1, B, AVG_WORDS = 1.2, 0.75, 120  # BM25. The average length is fixed, so adding documents does not change old vectors
 RRF_K = 60  # how fast rank loses weight; 60 is the value from the original paper
+EVERYONE = "*"  # cannot be the name of a group
 MODES = ("bm25", "dense", "hybrid", "rerank")
 
 
@@ -63,7 +68,8 @@ class Search:
         """`embedder` and `reranker` are functions that return the model, so it is loaded only when needed."""
         self._db, self._embedder, self._reranker, self._writing = client, embedder, reranker, threading.RLock()
         # Qdrant's local mode, for laptops and tests, cannot handle several threads. A real server can, and must not be slowed down.
-        self._reading = self._writing if hasattr(client._client, "collections") else contextlib.nullcontext()
+        self._local = hasattr(client._client, "collections")
+        self._reading = self._writing if self._local else contextlib.nullcontext()
 
     @staticmethod
     def _name(workspace: str) -> str:
@@ -80,9 +86,11 @@ class Search:
                     vectors_config={"dense": models.VectorParams(size=e.dim, distance=models.Distance.COSINE)},
                     sparse_vectors_config={"words": models.SparseVectorParams(modifier=models.Modifier.IDF)},
                 )
+                if not self._local:
+                    self._db.create_payload_index(name, "groups", models.PayloadSchemaType.KEYWORD)
         return name
 
-    def add(self, workspace: str, document_id: str, title: str, text: str) -> int:
+    def add(self, workspace: str, document_id: str, title: str, text: str, groups: Collection[str] = ()) -> int:
         """Writes the new passages before it removes old ones, so a replaced document never disappears from search."""
         name, chunks = self._ensure(workspace), split(text)
         full = [f"{title}\n{c}" for c in chunks]
@@ -91,7 +99,7 @@ class Search:
             models.PointStruct(
                 id=str(uuid.uuid4()),
                 vector={"dense": v, "words": _words(f)},
-                payload={"document_id": document_id, "title": title, "text": c, "n": i},
+                payload={"document_id": document_id, "title": title, "text": c, "n": i, "groups": sorted(groups) or [EVERYONE]},
             )
             for i, (c, f, v) in enumerate(zip(chunks, full, vectors, strict=True))
         ]
@@ -117,15 +125,21 @@ class Search:
             if self._db.collection_exists(name):
                 self._db.delete(name, models.FilterSelector(filter=_only(document_id)), wait=True)
 
-    def find(self, workspace: str, query: str, k: int = 5, mode: str = "rerank", candidates: int = 30) -> list[Passage]:
+    def find(
+        self, workspace: str, query: str, k: int = 5, mode: str = "rerank", groups: Collection[str] = (), candidates: int = 30
+    ) -> list[Passage]:
+        """Without `groups`, only what the whole workspace may read. Passages without any mark are shown to nobody."""
         name, found = self._name(workspace), {}
         meaning = self._embedder().query(query) if mode != "bm25" else None
+        allowed = models.Filter(must=[models.FieldCondition(key="groups", match=models.MatchAny(any=[EVERYONE, *groups]))])
         with self._reading:
             if not self._db.collection_exists(name):
                 return []
 
             def ask(vector, using) -> list[str]:
-                hits = self._db.query_points(name, query=vector, using=using, limit=max(k, candidates), with_payload=True).points
+                hits = self._db.query_points(
+                    name, query=vector, using=using, query_filter=allowed, limit=max(k, candidates), with_payload=True
+                ).points
                 found.update({str(h.id): h.payload for h in hits})
                 return [str(h.id) for h in hits]
 

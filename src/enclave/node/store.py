@@ -1,8 +1,11 @@
 """What a site remembers: keys, the list of documents, use, and its settings. All of it stays at the client."""
 
+import hashlib
 import json
+import re
 import secrets
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 import sqlalchemy as sa
@@ -11,6 +14,8 @@ from ..contract import BUCKETS, Line, Report, SiteConfig, digest
 from ..database import connect, insert
 
 SLOT = 300  # seconds per line of use
+GROUP = r"[a-z0-9][a-z0-9-]{0,62}"
+START = "0" * 64  # what the first entry of the ledger builds on
 T = sa.MetaData()
 COUNTS = ["requests", "prompt_tokens", "completion_tokens", "refused", "invented_citations", *(f"s{i}" for i in range(len(BUCKETS) + 1))]
 keys = sa.Table(
@@ -19,6 +24,7 @@ keys = sa.Table(
     sa.Column("hash", sa.String(64), primary_key=True),
     sa.Column("workspace", sa.String(63), nullable=False),
     sa.Column("label", sa.String(100)),
+    sa.Column("groups", sa.JSON, nullable=False),
     sa.Column("created", sa.BigInteger),
     sa.Column("revoked", sa.BigInteger),
 )
@@ -30,6 +36,7 @@ documents = sa.Table(
     sa.Column("title", sa.Text),
     sa.Column("sha256", sa.String(64)),
     sa.Column("passages", sa.Integer),
+    sa.Column("groups", sa.JSON, nullable=False),  # empty: the whole workspace may read it
     sa.Column("updated", sa.BigInteger),
 )
 usage = sa.Table(
@@ -64,7 +71,24 @@ reports = sa.Table(
     sa.Column("body", sa.Text, nullable=False),
     sa.Column("stored", sa.Boolean, nullable=False, default=False),
 )
+ledger = sa.Table(
+    "ledger",
+    T,
+    sa.Column("n", sa.Integer, primary_key=True),
+    sa.Column("at", sa.BigInteger, nullable=False),
+    sa.Column("body", sa.Text, nullable=False),
+    sa.Column("hash", sa.String(64), nullable=False),
+)
 facts = sa.Table("facts", T, sa.Column("name", sa.String(50), primary_key=True), sa.Column("value", sa.Text, nullable=False))
+
+
+@dataclass(frozen=True)
+class Caller:
+    workspace: str
+    groups: frozenset[str] = frozenset()
+
+    def may_read(self, document: dict) -> bool:
+        return not document["groups"] or not self.groups.isdisjoint(document["groups"])
 
 
 @dataclass
@@ -87,16 +111,23 @@ class Store:
 
     # keys
 
-    def create_key(self, workspace: str, label: str = "") -> str:
+    def create_key(self, workspace: str, label: str = "", groups: Collection[str] = ()) -> str:
         """The key itself is shown once and never stored."""
+        if bad := [g for g in groups if not re.fullmatch(GROUP, g)]:
+            raise ValueError(f"bad group name: {bad[0]!r}")
         key = "enc_" + secrets.token_urlsafe(32)
         with self.db.begin() as c:
-            c.execute(keys.insert().values(hash=digest(key), workspace=workspace, label=label[:100], created=int(self.clock())))
+            c.execute(
+                keys.insert().values(
+                    hash=digest(key), workspace=workspace, label=label[:100], groups=sorted(set(groups)), created=int(self.clock())
+                )
+            )
         return key
 
-    def workspace_of(self, key: str) -> str | None:
+    def caller(self, key: str) -> Caller | None:
         with self.db.connect() as c:
-            return c.scalar(sa.select(keys.c.workspace).where(keys.c.hash == digest(key), keys.c.revoked.is_(None)))
+            r = c.execute(sa.select(keys.c.workspace, keys.c.groups).where(keys.c.hash == digest(key), keys.c.revoked.is_(None))).first()
+            return Caller(r.workspace, frozenset(r.groups)) if r else None
 
     def list_keys(self) -> list[dict]:
         with self.db.connect() as c:
@@ -124,8 +155,8 @@ class Store:
                 for r in c.execute(sa.select(documents).where(documents.c.workspace == workspace).order_by(documents.c.id)).mappings()
             ]
 
-    def save_document(self, workspace: str, id: str, title: str, sha256: str, passages: int) -> None:
-        values = {"title": title, "sha256": sha256, "passages": passages, "updated": int(self.clock())}
+    def save_document(self, workspace: str, id: str, title: str, sha256: str, passages: int, groups: Collection[str] = ()) -> None:
+        values = {"title": title, "sha256": sha256, "passages": passages, "groups": sorted(groups), "updated": int(self.clock())}
         with self.db.begin() as c:
             c.execute(
                 insert(self.db, documents)
@@ -201,6 +232,38 @@ class Store:
         with self.db.begin() as c:
             c.execute(reports.update().where(reports.c.number.in_(numbers)).values(stored=True))
 
+    # ledger: what left the site. Each entry's hash covers the one before, so a changed or missing entry breaks all later ones
+
+    def ledger_head(self) -> str:
+        with self.db.connect() as c:
+            return c.scalar(sa.select(ledger.c.hash).order_by(ledger.c.n.desc()).limit(1)) or START
+
+    def record(self, body: str) -> None:
+        """Called before sending. If this fails, nothing is sent; if the sending fails, the attempt is still on record."""
+        with self.db.begin() as c:
+            last = c.execute(sa.select(ledger.c.n, ledger.c.hash).order_by(ledger.c.n.desc()).limit(1)).first()
+            n, before, at = (last.n + 1, last.hash, int(self.clock())) if last else (1, START, int(self.clock()))
+            c.execute(ledger.insert().values(n=n, at=at, body=body, hash=_link(before, n, at, body)))
+
+    def read_ledger(self, last: int | None = None) -> list[dict]:
+        with self.db.connect() as c:
+            rows = c.execute(sa.select(ledger).order_by(ledger.c.n.desc()).limit(last)).mappings()
+            return [dict(r) for r in rows][::-1]
+
+    def check_ledger(self, seen: str = START) -> int:
+        """Counts the entries, or raises. `seen` is a head that the control plane has noted: with it, even a ledger that was
+        rewritten from the start is found out."""
+        before, count, known = START, 0, seen == START
+        with self.db.connect() as c:
+            for r in c.execute(sa.select(ledger).order_by(ledger.c.n)):
+                if r.n != count + 1 or r.hash != _link(before, r.n, r.at, r.body):
+                    raise ValueError(f"entry {count + 1} was changed or removed")
+                before, count = r.hash, r.n
+                known = known or before == seen
+        if not known:
+            raise ValueError("the ledger does not contain the given hash: entries were removed or rewritten")
+        return count
+
     # settings
 
     def get(self, name: str) -> dict | None:
@@ -216,6 +279,10 @@ class Store:
     def config(self) -> SiteConfig | None:
         c = self.get("config")
         return SiteConfig.model_validate(c) if c else None
+
+
+def _link(before: str, n: int, at: int, body: str) -> str:
+    return hashlib.sha256(f"{before}\n{n}\n{at}\n{body}".encode()).hexdigest()
 
 
 def _add(c, db, table, key: dict, add: dict) -> None:

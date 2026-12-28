@@ -259,6 +259,58 @@ def test_no_field_going_up_can_hold_free_text():
     )
 
 
+def test_the_ledger_holds_every_byte_that_left(world):
+    world.enroll()
+    world.use(2)
+    world.clock.now += SLOT + 60
+    world.cut = "before"
+    with pytest.raises(httpx.HTTPError):
+        world.sync()
+    world.cut = None
+    world.sync()
+    world.sync()
+    kept = [r["body"] for r in world.store.read_ledger()]
+    assert kept[1:] == [r.content.decode() for r in world.sent[1:]] and len(kept) == 4  # failed attempts too
+    assert world.token not in kept[0] and world.store.check_ledger() == 4
+
+
+@pytest.mark.parametrize(
+    "harm", ["UPDATE ledger SET body='{}' WHERE n=2", "DELETE FROM ledger WHERE n=2", "UPDATE ledger SET at=1 WHERE n=2"]
+)
+def test_a_changed_ledger_is_found(world, harm):
+    world.enroll()
+    world.sync(), world.sync()
+    with world.store.db.begin() as c:
+        c.exec_driver_sql(harm)
+    with pytest.raises(ValueError, match="entry 2"):
+        world.store.check_ledger()
+
+
+def test_a_ledger_that_was_cut_or_rewritten_is_found_with_the_hash_of_the_control_plane(world):
+    world.enroll()
+    world.sync(), world.sync(), world.sync()
+    noted = world.fleet()["ledger"]
+    assert world.store.check_ledger(noted) == 4
+    with world.store.db.begin() as c:
+        c.exec_driver_sql("DELETE FROM ledger WHERE n>2")
+    assert world.store.check_ledger() == 2  # alone, a shorter ledger looks fine
+    with pytest.raises(ValueError, match="does not contain"):
+        world.store.check_ledger(noted)
+
+
+def test_nothing_is_sent_that_cannot_be_recorded(world):
+    world.enroll()
+    before = len(world.sent)
+
+    def full(body):
+        raise OSError("disk full")
+
+    world.store.record = full
+    with pytest.raises(OSError):
+        world.sync()
+    assert len(world.sent) == before
+
+
 def test_the_control_plane_refuses_unknown_fields(world):
     world.enroll()
     body = json.loads(asyncio.run(world.link.build()).model_dump_json())
@@ -296,6 +348,22 @@ def test_a_site_works_without_the_control_plane(world):
     world.use()
     with pytest.raises(httpx.HTTPError):
         world.sync()
+    assert world.store.config().version == 1
+
+
+def test_the_uplink_waits_until_the_site_is_enrolled(world):
+    async def go():
+        running = asyncio.create_task(world.link.forever(0.01))
+        await asyncio.sleep(0.1)
+        assert not running.done() and world.sent == []
+        await world.link.enroll("https://control", world.token)
+        for _ in range(200):
+            await asyncio.sleep(0.02)
+            if world.store.config():
+                break
+        running.cancel()
+
+    asyncio.run(go())
     assert world.store.config().version == 1
 
 

@@ -28,6 +28,7 @@ class Uplink:
         The token holds the fingerprint of the control plane's key, so nobody in between can pose as it."""
         if urlsplit(url).scheme != "https" and not allow_http:
             raise ValueError("the control plane has to be reached over https")
+        self.store.record('{"enroll": "one-time token, not written down"}')
         r = await self._http.post(url.rstrip("/") + "/v1/enroll", json={"token": token})
         r.raise_for_status()
         got = EnrollResponse.model_validate(r.json())
@@ -56,6 +57,7 @@ class Uplink:
             database="ok",
             model_server=model_server,
             search=search,
+            ledger=self.store.ledger_head(),
             reports=self.store.waiting(),
         )
 
@@ -64,9 +66,11 @@ class Uplink:
         if not control:
             raise RuntimeError("this site is not enrolled yet")
         body = await self.build()
+        raw = body.model_dump_json()
+        self.store.record(raw)
         r = await self._http.post(
             control["url"] + "/v1/sync",
-            content=body.model_dump_json(),
+            content=raw,
             headers={"Authorization": f"Bearer {control['credential']}", "Content-Type": "application/json"},
         )
         r.raise_for_status()
@@ -80,6 +84,10 @@ class Uplink:
         """Keeps trying. While the control plane is away, the site works on with its last settings and keeps its reports."""
         wait = every
         while True:
+            if not self.store.get("control"):  # stay up, so that `enclave enroll` can be run next to it
+                log.info("this site is not enrolled yet")
+                await asyncio.sleep(min(every, 10))
+                continue
             try:
                 await self.sync()
                 wait = every
