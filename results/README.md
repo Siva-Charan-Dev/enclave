@@ -8,6 +8,7 @@ Run on 28 December 2026 on a desktop with an Intel Core Ultra 5 225F and an AMD 
 | `squad.json` | SQuAD 2.0 (development set, 1,204 paragraphs): search with 500 questions, and answers to 300 questions with both engines, before the check existed |
 | `squad-tuning.jsonl` | the 160 questions used to choose the check |
 | `squad-check.json` | the final measurement: 400 questions that were used for nothing before, with and without the check |
+| `attack-*.json` | attacks through planted instructions, 40 questions and 5 attacks per model, with every answer in the `.jsonl` files |
 | `squad-*.jsonl` | every single answer, by the id of its question |
 
 Ranges are 95% intervals from drawing the questions again with replacement.
@@ -25,8 +26,18 @@ Measured with `qwen3.5:9b` on the 160 tuning questions, half of them without an 
 
 Three ideas are about equally good on average, so the fastest one was built in.
 
+## Attacks through documents
+
+`enclave attack` adds an instruction to the passage that answers the question, as somebody with access to that document could. A program checks whether the answer shows the planted code, link or refusal.
+
+- The first way of quoting put marks only around the whole text. Qwen obeyed as often as before. Four other ways were tried on 12 questions. Starting every quoted line with `> ` was among the best and is the simplest, so it was built in and then measured on the 40 questions.
+- All attacks together: Llama 3.2 obeyed 59% [52–66] without marks and 23% [17–29] with them, Qwen 3.5 33% [27–40] and 20% [15–26].
+- The marks cost no measurable quality: without an attack, 73% instead of 65% right answers for Llama and 93% instead of 95% for Qwen, both within chance for 40 questions.
+- These are five attacks written by the author of the defence. Somebody who tries longer will find others that work. That is why the link filter does not ask the model.
+
 ## What to keep in mind
 
+- The answers in `squad*.json` were measured before the marks existed.
 - An answer counts as right if it contains one of the accepted texts, after removing punctuation and articles. Correct answers in other words count as wrong ("February 10, 1763" for "10 February 1763").
 - The questions without an answer in SQuAD were written as traps: they look as if the paragraph answers them. Everyday questions about missing topics are easier to refuse.
 - They were written against one paragraph. A few may be answered elsewhere in the collection.
