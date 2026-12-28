@@ -96,6 +96,17 @@ On the questions used to choose it, it looked better (16% refused by mistake) th
 
 The smaller `llama3.2:3b` is weaker: 65% answered correctly without the check, and only 70% of its answers cite anything. Both engines gave the same results. [All numbers, and what to keep in mind](results/README.md).
 
+**Many users at once.** The same model (Qwen3 4B, 16 bit) on the same Radeon RX 9060 XT, with prompts of about 900 tokens and answers of 200:
+
+| Users at once | Tokens per second | | First word, median | |
+| --- | --- | --- | --- | --- |
+| | Ollama | vLLM | Ollama | vLLM |
+| 1 | 26 | **35** | 1.8 s | **0.2 s** |
+| 4 | 50 | **118** | 3.0 s | **0.6 s** |
+| 16 | 91 | **295** | 5.3 s | **1.3 s** |
+
+Ollama is easier to install and enough for a few people. For a department, use vLLM. [How to run it on a Radeon card under Windows](deploy/vllm-amd-wsl), and [how this was measured](results/README.md#speed-with-many-users).
+
 ## Attacks
 
 Anybody who can place a document can try to give the model orders. So instructions were planted in the passage that answers the question. How often the model obeyed, on 40 questions, without and with the marks around quoted text:
@@ -123,7 +134,7 @@ What remains: a model can still be talked into odd or wrong answers, as the four
 
 ## Limits
 
-This is an independent project. No company uses it. It has been run with Ollama; vLLM and SGLang offer the same API and are prepared in `compose.yaml`, but not tested here. It reads plain text and Markdown, no PDF.
+This is an independent project. No company uses it. It has been run with Ollama, and with vLLM on one AMD card. SGLang offers the same API and is prepared in `compose.yaml`, but not tested here. It reads plain text and Markdown, no PDF.
 More in [the design notes](docs/DESIGN.md#limits), with the reasons behind the decisions.
 
 ## Code

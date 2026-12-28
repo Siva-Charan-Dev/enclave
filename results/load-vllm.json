@@ -1,0 +1,32 @@
+{
+ "model": "qwen3-4b",
+ "runs": [
+  {
+   "users": 1,
+   "requests": 6,
+   "tokens_per_second": 35.1,
+   "first_word_median": 0.2,
+   "answer_median": 5.69,
+   "prompt_tokens_mean": 942,
+   "written_tokens_mean": 200
+  },
+  {
+   "users": 4,
+   "requests": 12,
+   "tokens_per_second": 117.7,
+   "first_word_median": 0.6,
+   "answer_median": 6.73,
+   "prompt_tokens_mean": 911,
+   "written_tokens_mean": 200
+  },
+  {
+   "users": 16,
+   "requests": 48,
+   "tokens_per_second": 294.9,
+   "first_word_median": 1.26,
+   "answer_median": 10.79,
+   "prompt_tokens_mean": 864,
+   "written_tokens_mean": 200
+  }
+ ]
+}

@@ -1,0 +1,105 @@
+{
+ "documents": 1204,
+ "passages": 1371,
+ "seconds to index": 48.9,
+ "search": {
+  "rerank": {
+   "hit@1": {
+    "value": 0.85,
+    "range": [
+     0.7,
+     1.0
+    ],
+    "n": 20
+   },
+   "hit@5": {
+    "value": 0.95,
+    "range": [
+     0.85,
+     1.0
+    ],
+    "n": 20
+   },
+   "mrr@10": {
+    "value": 0.9,
+    "range": [
+     0.775,
+     1.0
+    ],
+    "n": 20
+   },
+   "seconds": {
+    "p50": 1.191,
+    "p95": 1.386
+   }
+  }
+ },
+ "answers": {
+  "qwen3-4b, loop, without check": {
+   "right answers, of answerable questions": {
+    "value": 0.767,
+    "range": [
+     0.6,
+     0.9
+    ],
+    "n": 30
+   },
+   "right answers, when search found the document": {
+    "value": 0.793,
+    "range": [
+     0.655,
+     0.931
+    ],
+    "n": 29
+   },
+   "refused although answerable": {
+    "value": 0.067,
+    "range": [
+     0.0,
+     0.167
+    ],
+    "n": 30
+   },
+   "refused, of questions without an answer": {
+    "value": 0.433,
+    "range": [
+     0.267,
+     0.6
+    ],
+    "n": 30
+   },
+   "answers with a citation": {
+    "value": 1.0,
+    "range": [
+     1.0,
+     1.0
+    ],
+    "n": 28
+   },
+   "cited the right document, of cited answers": {
+    "value": 0.786,
+    "range": [
+     0.607,
+     0.929
+    ],
+    "n": 28
+   },
+   "answers with an invented citation": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     0.0
+    ],
+    "n": 45
+   },
+   "seconds to the first word": {
+    "p50": 1.58,
+    "p95": 2.693
+   },
+   "seconds in total": {
+    "p50": 2.642,
+    "p95": 5.098
+   }
+  }
+ }
+}

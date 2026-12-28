@@ -115,4 +115,4 @@ All of it is optional, and all of it runs inside the client's network.
 - A daily budget can be overrun by requests that are already running, and answers that are cut off count zero tokens.
 - If two API processes replace the same document in the same second, passages of both versions can stay until the next change.
 - One operator token for the control plane: no user accounts and no log of who changed what.
-- Tested with Ollama. vLLM and SGLang offer the same API and are set up in `compose.yaml`, but have not been run with this code.
+- Tested with Ollama, and with vLLM 0.19.1 on one AMD card. The NVIDIA setups of vLLM and SGLang in `compose.yaml` have not been run.

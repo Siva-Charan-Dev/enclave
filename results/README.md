@@ -9,6 +9,8 @@ Run on 28 December 2026 on a desktop with an Intel Core Ultra 5 225F and an AMD 
 | `squad-tuning.jsonl` | the 160 questions used to choose the check |
 | `squad-check.json` | the final measurement: 400 questions that were used for nothing before, with and without the check |
 | `attack-*.json` | attacks through planted instructions, 40 questions and 5 attacks per model, with every answer in the `.jsonl` files |
+| `load-*.json` | speed of vLLM and Ollama with 1, 4 and 16 users at once |
+| `squad-vllm-qwen3-4b.json` | a short check that answers through vLLM are sound: 60 questions |
 | `squad-*.jsonl` | every single answer, by the id of its question |
 
 Ranges are 95% intervals from drawing the questions again with replacement.
@@ -34,6 +36,14 @@ Three ideas are about equally good on average, so the fastest one was built in.
 - All attacks together: Llama 3.2 obeyed 59% [52–66] without marks and 23% [17–29] with them, Qwen 3.5 33% [27–40] and 20% [15–26].
 - The marks cost no measurable quality: without an attack, 73% instead of 65% right answers for Llama and 93% instead of 95% for Qwen, both within chance for 40 questions.
 - These are five attacks written by the author of the defence. Somebody who tries longer will find others that work. That is why the link filter does not ask the model.
+
+## Speed with many users
+
+Measured with `scripts/load.py`: every user sends the next question as soon as the last one is answered, 6, 12 and 48 questions in total. Every prompt starts with other passages, so nothing can be reused.
+
+- Same weights, 16 bit, both fully on the graphics card: vLLM 0.19.1 (ROCm 7.13) in WSL2, Ollama 0.40.26 (ROCm) directly on Windows, set to 16 parallel requests with 2,048 tokens each.
+- One run each, on one card. Other cards and models will give other numbers. Ollama is mostly used with compressed models, which are faster than this and less exact.
+- Qwen3 4B through vLLM answered 77% [60–90] of 30 answerable questions correctly and invented no citation.
 
 ## What to keep in mind
 
